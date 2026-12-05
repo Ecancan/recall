@@ -1,1 +1,91 @@
-import sqlite3\nimport json\nfrom typing import Dict, Any, List, Optional\nfrom datetime import datetime\nfrom pathlib import Path\nimport hashlib\n\nclass Cache:\n    """Akıllı cache sistemi"""\n    \n    def __init__(self, db_path: str = ":memory:"):\n        self.db_path = db_path\n        self.conn = sqlite3.connect(db_path)\n        self._init_db()\n    \n    def _init_db(self):\n        cursor = self.conn.cursor()\n        cursor.execute("""\n            CREATE TABLE IF NOT EXISTS cache (\n                query_hash TEXT PRIMARY KEY,\n                response TEXT NOT NULL,\n                hit_count INTEGER DEFAULT 0,\n                last_access TIMESTAMP DEFAULT CURRENT_TIMESTAMP,\n                created TIMESTAMP DEFAULT CURRENT_TIMESTAMP\n            )\n        """)\n        self.conn.commit()\n    \n    def _hash_query(self, query: str, params: Dict = None) -> str:\n        """Sorguyu hash'e çevir"""\n        data = query + (json.dumps(params) if params else "")\n        return hashlib.md5(data.encode()).hexdigest()\n    \n    def get(self, query: str, params: Dict = None) -> Optional[Any]:\n        """Cache'den getir"""\n        query_hash = self._hash_query(query, params)\n        \n        cursor = self.conn.cursor()\n        cursor.execute("""\n            SELECT response, hit_count FROM cache \n            WHERE query_hash = ?\n        """, (query_hash,))\n        \n        row = cursor.fetchone()\n        if row:\n            # Hit count artır\n            cursor.execute("""\n                UPDATE cache \n                SET hit_count = hit_count + 1, last_access = CURRENT_TIMESTAMP\n                WHERE query_hash = ?\n            """, (query_hash,))\n            self.conn.commit()\n            \n            response = json.loads(row[0])\n            return response\n        \n        return None\n    \n    def set(self, query: str, response: Any, params: Dict = None):\n        """Cache'e kaydet"""\n        query_hash = self._hash_query(query, params)\n        response_json = json.dumps(response)\n        \n        cursor = self.conn.cursor()\n        cursor.execute("""\n            INSERT OR REPLACE INTO cache (query_hash, response, hit_count, created)\n            VALUES (?, ?, 0, CURRENT_TIMESTAMP)\n        """, (query_hash, response_json))\n        self.conn.commit()\n    \n    def stats(self) -> Dict[str, Any]:\n        """Cache istatistikleri"""\n        cursor = self.conn.cursor()\n        \n        cursor.execute("SELECT COUNT(*) FROM cache")\n        total = cursor.fetchone()[0]\n        \n        cursor.execute("SELECT SUM(hit_count) FROM cache")\n        total_hits = cursor.fetchone()[0] or 0\n        \n        cursor.execute("""\n            SELECT COUNT(*) FROM cache \n            WHERE hit_count > 0\n        """)\n        used = cursor.fetchone()[0]\n        \n        if total > 0:\n            hit_rate = (used / total) * 100\n        else:\n            hit_rate = 0\n        \n        return {\n            "total_entries": total,\n            "total_hits": total_hits,\n            "cache_used_rate": f"{hit_rate:.1f}%",\n            "avg_hits_per_entry": total_hits / total if total > 0 else 0\n        }\n    \n    def clear(self):\n        """Cache'i temizle"""\n        cursor = self.conn.cursor()\n        cursor.execute("DELETE FROM cache")\n        self.conn.commit()\n    \n    def close(self):\n        self.conn.close()\n\n\nclass TokenOptimizer:\n    """Token optimizasyonu"""\n    \n    def __init__(self):\n        self.token_counts = []\n    \n    def compress_text(self, text: str, target_tokens: int = 500) -> str:\n        """Metni belirli token sayısına sıkıştır"""\n        # Basit compression stratejileri\n        lines = text.split('\n')\n        \n        # 1. Boş satırları kaldır\n        lines = [line.strip() for line in lines if line.strip()]\n        \n        # 2. Çok kısa satırları birleştir\n        combined = []\n        buffer = ""\n        for line in lines:\n            if len(line) < 50 and len(buffer) + len(line) < 100:\n                buffer += " " + line if buffer else line\n            else:\n                if buffer:\n                    combined.append(buffer)\n                    buffer = ""\n                combined.append(line)\n        if buffer:\n            combined.append(buffer)\n        \n        # 3. Hedef token sayısına göre kırp\n        estimated_tokens = sum(len(line.split()) for line in combined)\n        \n        if estimated_tokens <= target_tokens:\n            return '\n'.join(combined)\n        \n        # Orantılı olarak kısalt\n        ratio = target_tokens / estimated_tokens\n        keep_lines = max(1, int(len(combined) * ratio))\n        \n        # İlk ve son kısımları koru (context kaybını azalt)\n        keep_from_start = keep_lines // 2\n        keep_from_end = keep_lines - keep_from_start\n        \n        result_lines = (\n            combined[:keep_from_start] + \n            ["...[truncated]..."] + \n            combined[-keep_from_end:]\n        )\n        \n        return '\n'.join(result_lines)\n    \n    def calculate_savings(self, original: str, compressed: str) -> Dict[str, Any]:\n        """Token tasarrufunu hesapla"""\n        orig_words = len(original.split())\n        comp_words = len(compressed.split())\n        \n        if orig_words == 0:\n            return {"savings_percent": 0, "words_saved": 0}\n        \n        savings_percent = ((orig_words - comp_words) / orig_words) * 100\n        \n        return {\n            "savings_percent": round(savings_percent, 1),\n            "words_saved": orig_words - comp_words,\n            "original_words": orig_words,\n            "compressed_words": comp_words\n        }\n\n\nif __name__ == "__main__":\n    # Cache test\n    cache = Cache()\n    \n    cache.set("test_query", {"result": "data"})\n    print("Cache set: test_query")\n    \n    result = cache.get("test_query")\n    print(f"Cache get: {result}")\n    \n    stats = cache.stats()\n    print(f"Cache stats: {stats}")\n    \n    # TokenOptimizer test\n    optimizer = TokenOptimizer()\n    \n    long_text = """\n    Home Assistant otomasyon sistemi kurulumu için öncelikle gerekli bileşenleri yüklemelisiniz.\n    WiZ lambalarını bağlamak için WiZ uygulamasını kullanmalısınız.\n    Akıllı ev sistemi kurulumunda dikkat edilmesi gereken en önemli nokta ağ yapılandırmasıdır.\n    Türkçe dil desteği olan sistemler daha kullanıcı dostudur.\n    Otomasyon senaryoları oluştururken enerji tasarrufunu göz önünde bulundurmalısınız.\n    """\n    \n    compressed = optimizer.compress_text(long_text, target_tokens=50)\n    print("\nOriginal:")\n    print(long_text)\n    print("\nCompressed:")\n    print(compressed)\n    \n    savings = optimizer.calculate_savings(long_text, compressed)\n    print(f"\nSavings: {savings}")
+"""Shared SQLite query cache + token optimizer."""
+import hashlib
+import json
+import re
+import sqlite3
+import time
+
+
+class Cache:
+    def __init__(self, db_path: str = ":memory:", ttl: int = 86400):
+        self.ttl = ttl
+        self.conn = sqlite3.connect(db_path)
+        self.conn.execute("""CREATE TABLE IF NOT EXISTS cache (
+            key TEXT PRIMARY KEY, response TEXT, hits INTEGER DEFAULT 0, created REAL)""")
+        self.hits = self.misses = 0
+
+    @staticmethod
+    def _key(query: str, params=None) -> str:
+        norm = " ".join(query.lower().split())
+        return hashlib.sha1((norm + json.dumps(params or {}, sort_keys=True)).encode()).hexdigest()
+
+    def get(self, query: str, params=None):
+        k = self._key(query, params)
+        row = self.conn.execute("SELECT response, created FROM cache WHERE key=?", (k,)).fetchone()
+        if row and time.time() - row[1] < self.ttl:
+            self.conn.execute("UPDATE cache SET hits = hits + 1 WHERE key=?", (k,))
+            self.conn.commit()
+            self.hits += 1
+            return json.loads(row[0])
+        self.misses += 1
+        return None
+
+    def set(self, query: str, response, params=None):
+        self.conn.execute("INSERT OR REPLACE INTO cache VALUES (?,?,0,?)",
+                          (self._key(query, params), json.dumps(response), time.time()))
+        self.conn.commit()
+
+    def invalidate(self):
+        """Called whenever memory changes so stale results are never served."""
+        self.conn.execute("DELETE FROM cache WHERE 1=1")
+        self.conn.commit()
+
+    clear = invalidate
+
+    def stats(self):
+        total, hits = self.conn.execute(
+            "SELECT COUNT(*), COALESCE(SUM(hits),0) FROM cache").fetchone()
+        return {"entries": total, "stored_hits": hits,
+                "session_hits": self.hits, "session_misses": self.misses}
+
+
+def estimate_tokens(text: str) -> int:
+    """Cheap estimate: ~4 chars/token for mixed TR/EN."""
+    return max(1, len(text) // 4)
+
+
+class TokenOptimizer:
+    def compress_text(self, text: str, target_tokens: int = 500) -> str:
+        seen, lines = set(), []
+        for line in text.splitlines():  # whitespace + duplicate-line removal
+            line = re.sub(r"\s+", " ", line).strip()
+            if line and line.lower() not in seen:
+                seen.add(line.lower())
+                lines.append(line)
+        out, sents = [], set()
+        for s in re.split(r"(?<=[.!?])\s+", " ".join(lines)):  # duplicate-sentence removal
+            if s.lower() not in sents:
+                sents.add(s.lower())
+                out.append(s)
+        result = " ".join(out)
+        limit = target_tokens * 4  # hard budget at a word boundary
+        if len(result) > limit:
+            result = result[:limit].rsplit(" ", 1)[0] + " …"
+        return result
+
+    def build_context(self, results, budget_tokens: int = 400) -> str:
+        """Pack search results into a compact block within a token budget."""
+        parts, used = [], 0
+        for r in results:
+            line = f"[{r['id']}] {self.compress_text(r['content'], 120)}"
+            t = estimate_tokens(line)
+            if used + t > budget_tokens:
+                break
+            parts.append(line)
+            used += t
+        return "\n".join(parts)
+
+    def calculate_savings(self, original: str, compressed: str):
+        o, c = estimate_tokens(original), estimate_tokens(compressed)
+        return {"original_tokens": o, "compressed_tokens": c,
+                "savings_percent": round((o - c) / o * 100, 1) if o else 0.0}

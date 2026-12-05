@@ -1,1 +1,82 @@
-import numpy as np\nfrom typing import List, Dict, Tuple\nfrom collections import defaultdict\nimport math\nfrom .language import LanguageDetector\n\nclass Tokenizer:\n    """Dil-aware tokenizer"""\n    \n    def __init__(self):\n        self.lang_detector = LanguageDetector()\n    \n    def tokenize(self, text: str, lang: str = 'auto') -> List[str]:\n        """Metni token'lara ayır"""\n        if lang == 'auto':\n            lang = self.lang_detector.detect(text)\n        \n        # Temel tokenization\n        tokens = re.findall(r'\b\w+\b', text.lower())\n        \n        # Dil-specific filtreleme\n        if lang == 'tr':\n            # Türkçe stopwords\n            stopwords = {'ve', 'ile', 'bir', 'bu', 'şu', 'o', 'da', 'de', 'ki', 'mi', 'mu', 'mı'}\n            tokens = [t for t in tokens if t not in stopwords]\n        elif lang == 'en':\n            # İngilizce stopwords\n            stopwords = {'the', 'and', 'that', 'for', 'with', 'this', 'but', 'not', 'are', 'was'}\n            tokens = [t for t in tokens if t not in stopwords]\n        \n        return tokens\n\n\nclass UniversalBM25:\n    """Multi-language BM25 implementation"""\n    \n    def __init__(self, k1: float = 1.5, b: float = 0.75):\n        self.k1 = k1\n        self.b = b\n        self.tokenizer = Tokenizer()\n        self.documents = []\n        self.doc_tokens = []\n        self.avg_doc_len = 0\n        self.doc_freqs = defaultdict(int)\n        self.total_docs = 0\n        \n    def add_document(self, doc_id: str, content: str, lang: str = 'auto'):\n        """Belge ekle"""\n        tokens = self.tokenizer.tokenize(content, lang)\n        self.documents.append({\n            'id': doc_id,\n            'content': content,\n            'tokens': tokens,\n            'length': len(tokens)\n        })\n        self.doc_tokens.append(tokens)\n        self.total_docs += 1\n        \n        # Document frequencies güncelle\n        for token in set(tokens):\n            self.doc_freqs[token] += 1\n        \n        # Ortalama belge uzunluğu\n        self.avg_doc_len = sum(d['length'] for d in self.documents) / self.total_docs\n    \n    def bm25_score(self, query_tokens: List[str], doc_tokens: List[str], doc_length: int) -> float:\n        """BM25 skoru hesapla"""\n        score = 0.0\n        \n        for token in query_tokens:\n            # Term frequency in document\n            tf = doc_tokens.count(token)\n            \n            # Inverse document frequency\n            df = self.doc_freqs.get(token, 0)\n            if df == 0:\n                continue\n            idf = math.log((self.total_docs - df + 0.5) / (df + 0.5) + 1.0)\n            \n            # BM25 formula\n            numerator = tf * (self.k1 + 1)\n            denominator = tf + self.k1 * (1 - self.b + self.b * doc_length / self.avg_doc_len)\n            \n            score += idf * (numerator / denominator)\n        \n        return score\n    \n    def search(self, query: str, lang: str = 'auto', limit: int = 10) -> List[Dict]:\n        """Sorguya göre arama yap"""\n        query_tokens = self.tokenizer.tokenize(query, lang)\n        \n        scores = []\n        for doc in self.documents:\n            score = self.bm25_score(query_tokens, doc['tokens'], doc['length'])\n            if score > 0:\n                scores.append((score, doc))\n        \n        # Score'a göre sırala\n        scores.sort(reverse=True, key=lambda x: x[0])\n        \n        # Format results\n        results = []\n        for score, doc in scores[:limit]:\n            results.append({\n                'id': doc['id'],\n                'score': score,\n                'content': doc['content'][:200] + '...' if len(doc['content']) > 200 else doc['content'],\n                'length': doc['length']\n            })\n        \n        return results\n\n\nif __name__ == "__main__":\n    # Test\n    bm25 = UniversalBM25()\n    \n    # Türkçe belgeler\n    bm25.add_document("doc1", "Home Assistant otomasyon sistemi kurulumu", "tr")\n    bm25.add_document("doc2", "WiZ lambaları akıllı ev sistemine bağlama", "tr")\n    \n    # İngilizce belgeler\n    bm25.add_document("doc3", "Setting up Home Assistant automation system", "en")\n    bm25.add_document("doc4", "Connecting WiZ lights to smart home system", "en")\n    \n    # Türkçe arama\n    print("Türkçe arama: 'otomasyon sistem'")\n    results = bm25.search("otomasyon sistem", "tr")\n    for r in results:\n        print(f"  {r['id']}: {r['score']:.3f} - {r['content']}")\n    \n    # İngilizce arama\n    print("\nİngilizce arama: 'automation system'")\n    results = bm25.search("automation system", "en")\n    for r in results:\n        print(f"  {r['id']}: {r['score']:.3f} - {r['content']}")\n    \n    # Auto-detect\n    print("\nAuto-detect: 'Home Assistant setup'")\n    results = bm25.search("Home Assistant setup", "auto")\n    for r in results:\n        print(f"  {r['id']}: {r['score']:.3f} - {r['content']}")
+"""Okapi BM25 over a persistent SQLite store. Zero external deps."""
+import json
+import math
+import sqlite3
+import time
+from collections import Counter
+
+from .language import LanguageDetector, tokenize
+
+
+class UniversalBM25:
+    def __init__(self, db_path: str = ":memory:", k1: float = 1.5, b: float = 0.75):
+        self.k1, self.b = k1, b
+        self.detector = LanguageDetector()
+        self.conn = sqlite3.connect(db_path)
+        self.conn.execute("""CREATE TABLE IF NOT EXISTS docs (
+            id TEXT PRIMARY KEY, content TEXT, lang TEXT, tokens TEXT,
+            length INTEGER, source TEXT, created REAL)""")
+        self._load()
+
+    def _load(self):
+        self.docs, self.df = {}, Counter()
+        for doc_id, content, lang, tokens, length, source in self.conn.execute(
+                "SELECT id, content, lang, tokens, length, source FROM docs"):
+            tf = Counter(json.loads(tokens))
+            self.docs[doc_id] = {"content": content, "lang": lang, "tf": tf,
+                                 "length": length, "source": source}
+            self.df.update(tf.keys())
+
+    @property
+    def documents(self):
+        return list(self.docs)
+
+    @property
+    def avg_len(self):
+        return sum(d["length"] for d in self.docs.values()) / len(self.docs) if self.docs else 0
+
+    def add_document(self, doc_id: str, content: str, lang: str = "auto", source: str = ""):
+        if lang == "auto":
+            lang = self.detector.detect(content)
+        if doc_id in self.docs:
+            self.df.subtract(self.docs[doc_id]["tf"].keys())
+        toks = tokenize(content, lang)
+        tf = Counter(toks)
+        self.docs[doc_id] = {"content": content, "lang": lang, "tf": tf,
+                             "length": len(toks), "source": source}
+        self.df.update(tf.keys())
+        self.conn.execute("INSERT OR REPLACE INTO docs VALUES (?,?,?,?,?,?,?)",
+                          (doc_id, content, lang, json.dumps(toks), len(toks), source, time.time()))
+        self.conn.commit()
+        return doc_id
+
+    @staticmethod
+    def _query_tokens(query: str, lang: str):
+        if lang != "auto":
+            return set(tokenize(query, lang))
+        # Short queries are ambiguous: union TR + EN + generic analyses.
+        return set(tokenize(query, "tr")) | set(tokenize(query, "en")) | set(tokenize(query, "xx"))
+
+    def search(self, query: str, lang: str = "auto", limit: int = 10):
+        q = self._query_tokens(query, lang)
+        n, avg = len(self.docs), self.avg_len or 1
+        scored = []
+        for doc_id, d in self.docs.items():
+            s = 0.0
+            for t in q:
+                tf = d["tf"].get(t, 0)
+                if tf:
+                    df = self.df[t]
+                    idf = math.log((n - df + 0.5) / (df + 0.5) + 1.0)
+                    s += idf * tf * (self.k1 + 1) / (
+                        tf + self.k1 * (1 - self.b + self.b * d["length"] / avg))
+            if s > 0:
+                scored.append((s, doc_id))
+        scored.sort(reverse=True)
+        out = []
+        for s, doc_id in scored[:limit]:
+            d = self.docs[doc_id]
+            c = d["content"]
+            out.append({"id": doc_id, "score": round(s, 4), "lang": d["lang"], "source": d["source"],
+                        "content": c if len(c) <= 300 else c[:300] + "..."})
+        return out

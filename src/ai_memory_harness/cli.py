@@ -1,1 +1,68 @@
-#!/usr/bin/env python3\n"""AI Memory Harness CLI"""\n\nimport argparse\nimport sys\nimport json\nfrom pathlib import Path\n\nfrom ai_memory_harness.harness import AIHarness, CommandLineToolAdapter\nfrom ai_memory_harness.bm25 import UniversalBM25\nfrom ai_memory_harness.cache import Cache, TokenOptimizer\n\n\ndef main():\n    parser = argparse.ArgumentParser(description="AI Memory Harness CLI")\n    subparsers = parser.add_subparsers(dest="command", help="Command")\n    \n    # Init command\n    init_parser = subparsers.add_parser("init", help="Initialize harness")\n    init_parser.add_argument("--vault", type=str, default="./vault", help="Vault directory")\n    init_parser.add_argument("--lang", type=str, default="tr,en", help="Supported languages")\n    \n    # Search command\n    search_parser = subparsers.add_parser("search", help="Search memory")\n    search_parser.add_argument("query", type=str, help="Search query")\n    search_parser.add_argument("--lang", type=str, default="auto", help="Language")\n    search_parser.add_argument("--limit", type=int, default=10, help="Result limit")\n    \n    # Run command\n    run_parser = subparsers.add_parser("run", help="Run AI tool")\n    run_parser.add_argument("tool", type=str, help="Tool name")\n    run_parser.add_argument("query", type=str, help="Query")\n    run_parser.add_argument("--config", type=str, help="Tool config JSON")\n    \n    # Add-tool command\n    add_tool_parser = subparsers.add_parser("add-tool", help="Register custom tool")\n    add_tool_parser.add_argument("name", type=str, help="Tool name")\n    add_tool_parser.add_argument("--command", type=str, required=True, help="Command to execute")\n    add_tool_parser.add_argument("--description", type=str, help="Tool description")\n    \n    # Stats command\n    stats_parser = subparsers.add_parser("stats", help="Show statistics")\n    \n    # Clear-cache command\n    clear_parser = subparsers.add_parser("clear-cache", help="Clear cache")\n    \n    args = parser.parse_args()\n    \n    # Create harness instance\n    harness = AIHarness()\n    \n    if args.command == "init":\n        print(f"Initializing AI Memory Harness...")\n        print(f"Vault: {args.vault}")\n        print(f"Languages: {args.lang}")\n        \n        # Create vault directory\n        vault_path = Path(args.vault)\n        vault_path.mkdir(parents=True, exist_ok=True)\n        \n        # Create config file\n        config = {\n            "vault_path": str(vault_path.absolute()),\n            "supported_languages": args.lang.split(","),\n            "version": "0.1.0"\n        }\n        \n        config_path = vault_path / "config.json"\n        config_path.write_text(json.dumps(config, indent=2))\n        \n        print(f"Configuration saved to {config_path}")\n        print("Initialization complete!")\n        \n    elif args.command == "search":\n        results = harness.search(\n            args.query, \n            lang=args.lang, \n            limit=args.limit\n        )\n        \n        print(f"Found {len(results)} results for '{args.query}':\n")\n        for i, r in enumerate(results, 1):\n            print(f"{i}. [{r['id']}] Score: {r['score']:.3f}")\n            print(f"   {r['content']}\n")\n        \n    elif args.command == "run":\n        # Check if tool exists\n        if args.tool not in harness.tool_adapters:\n            print(f"Tool '{args.tool}' not found. Register it first with 'add-tool'.")\n            sys.exit(1)\n        \n        print(f"Running {args.tool} with query: {args.query}")\n        \n        config = {}\n        if args.config:\n            config = json.loads(args.config)\n        \n        result = harness.run_tool(args.tool, args.query, **config)\n        \n        print("\nResult:")\n        print(result)\n        \n    elif args.command == "add-tool":\n        # Parse command\n        if isinstance(args.command, str):\n            command_parts = args.command.split()\n        else:\n            command_parts = args.command\n        \n        # Create adapter\n        adapter = CommandLineToolAdapter(\n            name=args.name,\n            config={\n                "command": command_parts,\n                "description": args.description or "Custom AI tool"\n            }\n        )\n        \n        harness.register_tool(args.name, adapter)\n        \n        print(f"Tool '{args.name}' registered successfully")\n        print(f"Command: {' '.join(command_parts)}")\n        \n    elif args.command == "stats":\n        stats = harness.get_stats()\n        \n        print("AI Memory Harness Statistics:\n")\n        print(f"Memory Documents: {stats['memory_docs']}")\n        print(f"Plugins: {', '.join(stats['plugins'])}")\n        print(f"Registered Tools: {', '.join(stats['tools']) or 'None'}")\n        print("\nCache Statistics:")\n        for key, value in stats['cache'].items():\n            print(f"  {key}: {value}")\n        \n    elif args.command == "clear-cache":\n        harness.cache.clear()\n        print("Cache cleared")\n        \n    else:\n        parser.print_help()\n        sys.exit(1)\n\n\nif __name__ == "__main__":\n    main()
+"""memory-harness CLI."""
+import argparse
+import json
+import sys
+
+from .harness import DEFAULT_HOME, AIHarness, CommandLineToolAdapter
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(prog="memory-harness", description="Shared AI memory for every tool")
+    p.add_argument("--home", default=str(DEFAULT_HOME), help="Data dir (default ~/.ai-memory-harness)")
+    sub = p.add_subparsers(dest="cmd")
+
+    s = sub.add_parser("save", help="Save a memory")
+    s.add_argument("text"); s.add_argument("--source", default="manual"); s.add_argument("--id")
+    s = sub.add_parser("search", help="Search memory")
+    s.add_argument("query"); s.add_argument("--limit", type=int, default=5)
+    s.add_argument("--lang", default="auto"); s.add_argument("--json", action="store_true")
+    s = sub.add_parser("context", help="Token-budgeted context block for a prompt")
+    s.add_argument("query"); s.add_argument("--budget", type=int, default=400)
+    s = sub.add_parser("index", help="Index a folder (e.g. Obsidian vault)"); s.add_argument("path")
+    s = sub.add_parser("add-tool", help="Register a CLI tool")
+    s.add_argument("name"); s.add_argument("command")
+    s = sub.add_parser("run", help="Run a tool with shared memory")
+    s.add_argument("tool"); s.add_argument("query")
+    sub.add_parser("tools", help="List tools")
+    sub.add_parser("stats", help="Stats")
+    sub.add_parser("clear-cache", help="Clear cache")
+
+    a = p.parse_args(argv)
+    if not a.cmd:
+        p.print_help()
+        return 1
+    h = AIHarness(a.home)
+
+    if a.cmd == "save":
+        print(h.save(a.text, doc_id=a.id, source=a.source))
+    elif a.cmd == "search":
+        res = h.search(a.query, lang=a.lang, limit=a.limit)
+        if a.json:
+            print(json.dumps(res, ensure_ascii=False, indent=2))
+        else:
+            for r in res:
+                print(f"{r['score']:.2f}  [{r['id']}]  {r['content'][:160]}")
+            if not res:
+                print("(no results)")
+    elif a.cmd == "context":
+        print(h.context(a.query, a.budget))
+    elif a.cmd == "index":
+        print(f"indexed {h.index_dir(a.path)} files")
+    elif a.cmd == "add-tool":
+        h.register_tool(a.name, CommandLineToolAdapter(a.name, {"command": a.command}))
+        print(f"registered {a.name}: {a.command}")
+    elif a.cmd == "run":
+        print(h.run_tool(a.tool, a.query))
+    elif a.cmd == "tools":
+        for n, t in h.tool_adapters.items():
+            print(f"{n}: {t.config.get('command')}")
+    elif a.cmd == "stats":
+        print(json.dumps(h.get_stats(), ensure_ascii=False, indent=2))
+    elif a.cmd == "clear-cache":
+        h.cache.clear()
+        print("cache cleared")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
