@@ -3,6 +3,7 @@ import hashlib
 import json
 import os
 import shlex
+import shutil
 import subprocess
 import sys
 import time
@@ -95,7 +96,7 @@ def claude_settings_path():
 def install_claude(path=None, exe=None, remove=False):
     """Add (or remove) Recall hooks in a Claude Code settings.json. Keeps a .bak, never duplicates."""
     path = Path(path) if path else claude_settings_path()
-    exe = exe or f"{shlex.quote(sys.executable)} -m recall"
+    exe = exe or shutil.which("recall") or f"{shlex.quote(sys.executable)} -m recall"
     data = json.loads(path.read_text()) if path.exists() else {}
     if path.exists():
         path.with_suffix(".json.recall-bak").write_text(path.read_text())
