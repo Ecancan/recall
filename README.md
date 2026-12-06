@@ -1,5 +1,178 @@
 # Recall: a shared memory for every AI tool (CLI, hooks, web UI)
 
+## Architecture & Flow
+
+Recall is a local, privacy-first memory layer that sits between your knowledge sources (Obsidian vaults, notes, CLI saves) and every AI tool you use. One SQLite database (`~/.recall/recall.db`) holds everything; there are no external dependencies and no network calls.
+
+### System overview
+
+```mermaid
+flowchart TB
+    subgraph Sources["Knowledge sources"]
+        OBS["Obsidian vault<br/>.md files"]
+        NOTES["Notes folders<br/>.md / .txt"]
+        CLI_SAVE["recall save<br/>manual facts"]
+    end
+
+    subgraph RecallCore["Recall core (src/recall/)"]
+        INGEST["Ingestion<br/>store.index_dir / store.add"]
+        PRIV["Privacy filter<br/>privacy.redact + frontmatter"]
+        CHUNK["Chunking<br/>clean_md + split_chunks<br/>90-word paragraphs"]
+        DB[("SQLite DB<br/>~/.recall/recall.db<br/>docs · chunks · FTS5<br/>cache · events · ledger")]
+        SEARCH["Search<br/>FTS5 BM25 +<br/>TR/EN normalization"]
+        CTX["Context builder<br/>context.build<br/>token-budgeted snippets"]
+    end
+
+    subgraph Consumers["Consumers"]
+        CLI["CLI<br/>recall search / context / stats"]
+        HOOKS["Agent hooks<br/>Claude Code · Hermes<br/>OpenCode · Codex"]
+        TOOLS["Registered tools<br/>recall run"]
+        WEB["Web UI<br/>recall serve<br/>:8765"]
+    end
+
+    OBS --> INGEST
+    NOTES --> INGEST
+    CLI_SAVE --> INGEST
+    INGEST --> PRIV
+    PRIV --> CHUNK
+    CHUNK --> DB
+    DB --> SEARCH
+    SEARCH --> CTX
+    CTX --> CLI
+    CTX --> HOOKS
+    CTX --> TOOLS
+    DB --> WEB
+```
+
+### How a note becomes retrievable (indexing flow)
+
+```mermaid
+flowchart LR
+    A[".md file<br/>Obsidian vault"] --> B{"Sensitive path?<br/>private/secret/...<br/>privacy.sensitive_path"}
+    B -- yes --> X["skipped"]
+    B -- no --> C{"Frontmatter<br/>private: true ?<br/>privacy.is_private"}
+    C -- yes --> X
+    C -- no --> D["Redact secrets<br/>privacy.redact<br/>keys · tokens · JWT · passwords"]
+    D --> E["Clean markdown<br/>store.clean_md<br/>[[links]] · tables · checkboxes"]
+    E --> F["Split into chunks<br/>store.split_chunks<br/>~90 words, heading-aware"]
+    F --> G[("docs + chunks<br/>+ FTS5 index")]
+    G --> H{"mtime+size<br/>unchanged?"}
+    H -- yes --> I["skip (incremental)"]
+    H -- no / new --> G
+```
+
+Key guarantees at ingestion:
+- **Secrets are redacted in place** (`[REDACTED:key]`, `[REDACTED:token]`, ...) before anything is stored — private keys, GitHub/AWS tokens, JWTs, `password: ...` assignments.
+- **Private notes never enter the DB**: folders matching `private|secret|şifre|gizli|...`, or frontmatter `private: true` / `gizli: true`.
+- **Retired notes are skipped**: frontmatter `status: superseded|retired|eski|...`.
+- **Incremental**: unchanged files (same mtime+size+hash) are skipped on re-index.
+
+### How a question becomes context (retrieval flow)
+
+```mermaid
+flowchart TB
+    Q["User / agent prompt<br/>\"mutfak ışıkları hangi entity?\""] --> NORM["Normalize<br/>text.groups + norm<br/>TR-fold + EN-fold variants"]
+    NORM --> CACHE{"Cache hit?<br/>per write-generation"}
+    CACHE -- yes --> HIT["cached ranked hits"]
+    CACHE -- no --> FTS["FTS5 BM25 search<br/>unicode61, diacritics off<br/>typo-tolerant expansion"]
+    FTS --> RANK["Rank: best chunk per doc<br/>+ coverage filter<br/>min_coverage = 0.5"]
+    RANK --> SNIP["Snippet extraction<br/>context.snippet<br/>best-matching sentences only"]
+    SNIP --> BUDGET{"Within token budget?<br/>default 350 tokens<br/>est_tokens ≈ len/3.6"}
+    BUDGET -- no --> TRIM["drop / clip<br/>lowest-ranked hits first"]
+    BUDGET -- yes --> OUT["Compact context block<br/>- Title › Heading: sentence..."]
+    TRIM --> OUT
+    OUT --> AGENT["Injected into agent prompt<br/>or printed by `recall context`"]
+    OUT --> LOG[("events table<br/>tokens delivered vs whole-note<br/>→ token-savings stats")]
+```
+
+Why it's cheap: BM25 runs inside SQLite (nothing loaded into RAM), and only the winning sentences per note are delivered — typically **92–95% fewer tokens** than pasting whole notes.
+
+### Agent hook flow (zero-action memory)
+
+```mermaid
+sequenceDiagram
+    participant U as User
+    participant A as Agent<br/>(Claude Code / Hermes / OpenCode / Codex)
+    participant R as Recall hook<br/>(python3 -m recall hook)
+    participant S as Store<br/>(SQLite FTS5)
+
+    U->>A: ask a question about past work
+    A->>R: hook event "prompt" (JSON on stdin)
+    R->>S: context.build(prompt, budget=350)
+    S-->>R: ranked hits + snippets (or empty)
+    R-->>A: context block (if relevant)
+    A->>U: answer, now informed by Recall
+    Note over A,R: hooks are installed once via<br/>`recall install claude|hermes|...`
+```
+
+When nothing is relevant, Recall returns an empty string — **zero tokens spent**.
+
+### Module map
+
+| Module | Responsibility |
+|---|---|
+| `store.py` | SQLite schema (`docs`, `chunks`, FTS5 `fts`, `cache`, `events`, `ledger`), ingestion, search, dedupe/correct/forget |
+| `privacy.py` | Secret redaction patterns, sensitive-path detection, frontmatter parsing (`private` / retired filtering) |
+| `text.py` | Turkish/English normalization & folding, synonym groups, tokenization |
+| `context.py` | Token-budgeted snippet building (`build`, `snippet`) |
+| `cli.py` | Argument parsing & command dispatch (`save`, `search`, `context`, `index`, `hook`, `install`, `stats`, `doctor`, `serve`, ...) |
+| `tools.py` | Registered CLI tools (`add-tool` / `run`): injects context, runs the command, saves the result back |
+| `web.py` | Tiny local web UI served by `recall serve` |
+
+### Data model (single SQLite file)
+
+```mermaid
+erDiagram
+    docs ||--o{ chunks : "split into"
+    docs {
+        string id PK
+        string title
+        string source
+        string kind
+        string project
+        string status "active | superseded"
+        string replaces "FK -> docs.id (correction chain)"
+        string hash "content hash (dedupe)"
+        int tokens
+        float mtime
+        float created
+        float updated
+        string text "full cleaned text"
+    }
+    chunks {
+        int id PK
+        string doc FK
+        int n "chunk index"
+        string head "heading"
+        string text "chunk body (~90 words)"
+    }
+    fts {
+        string title
+        string body "chunk text, BM25-indexed"
+    }
+    cache {
+        string key "query hash"
+        int gen "write generation"
+        string val "serialized hits"
+    }
+    events {
+        float ts
+        string tool
+        string q
+        int hits
+        int out_tokens
+        int full_tokens
+        int cached
+        float ms
+    }
+```
+
+- `docs` — one row per memory (note or saved fact). Corrections don't delete: `correct` creates a new doc with `replaces` pointing at the old one and marks the old `superseded`.
+- `chunks` + virtual table `fts` (FTS5, `tokenize='unicode61 remove_diacritics 0'`) — BM25 search runs entirely in SQLite.
+- `cache` — results cached per write-generation; any write bumps the generation and invalidates stale entries.
+- `events` — every context delivery is logged (tokens delivered vs. whole-note tokens) → powers `recall stats`.
+- `ledger` — idempotency keys for hook/tool runs.
+
 ## Features
 - SQLite FTS5 BM25 across any language, accent‑insensitive for Turkish & English
 - **Token‑budgeted retrieval**: only the sentences that answer, not whole notes – cuts tokens 92‑95%
