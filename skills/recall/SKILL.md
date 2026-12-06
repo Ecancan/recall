@@ -15,6 +15,8 @@ Tools (MCP): `recall_search`, `recall_context`, `recall_get`, `recall_recent`, `
 
 **When a generalizable fact lands** — save it proactively (see triggers below); do not wait to be asked. One-line self-check before saving: *"Will I, or someone else, plausibly want this in a future session where the details are gone?"* If yes, save. If no, skip.
 
+**Before saving, search first (novelty gate — mem0 memory-triage):** `recall_search` the same entity/project. If already known and unchanged → skip. If materially changed → save a new self-contained fact noting it supersedes the old value. Only a cosmetic rephrasing → skip. This is what prevents the store filling with 50-60% junk copies (measured in audits of default extraction).
+
 Both directions: report what happened in one line ("Saved to Recall: …" / "Found in Recall: …"), never dump the whole memory text back.
 
 ## When to save (triggers)
@@ -84,6 +86,10 @@ If facts change, save the new value as a new memory; Recall keeps the old one as
 - MCP server: `recall mcp` (stdio). Universal installer: `recall install all` wires hooks/snippets + MCP registration into Claude/Codex/Hermes/OpenCode and installs the web UI autostart service (launchd on macOS, systemd user on Linux, auto-detected). Skip the service with `--no-service`.
 - Index a vault/dir: `recall index <path>` (incremental; respects privacy front-matter). Web UI: `recall serve --port 8765`.
 - If MCP tools are unavailable in a harness, fall back to the CLI (`recall save/search/context/...`) — same DB, same results.
+
+## Session-end sweep
+
+Before closing a substantive session, run `recall_recent` and distill anything durable you missed into `recall_save` (decisions, artifact links, errors, preferences), then `recall_stats` to audit that the store isn't bloating. This mirrors Basic Memory's `memory-reflect` maintenance skill and Letta's sleep-time consolidation: curation is a deliberate pass, not an automatic spill from the live turn stream. Curated saves (`recall_save`) and the raw indexed corpus (`recall_index`) stay separate systems — `recall_index` ingests files; it does not replace curated saves.
 
 ## Anti-patterns
 
