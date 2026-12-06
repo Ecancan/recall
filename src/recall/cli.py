@@ -154,6 +154,9 @@ def install(a):
     if t == "all":
         for name in ("claude", "codex", "hermes", "opencode"):
             install_one(name, a.remove)
+        if not a.remove:
+            for sp, schanged in tools.install_skill():
+                print(f"recall skill -> {sp} ({'installed' if schanged else 'already up to date'})")
         if not a.no_service:
             ok, msg = tools.install_service(remove=a.remove)
             print(f"web ui service: {msg}")
@@ -187,6 +190,9 @@ def install_one(t, remove=False):
         fn = {"codex": tools.install_mcp_codex, "hermes": tools.install_mcp_hermes,
               "opencode": tools.install_mcp_opencode}[t]
         print(f"mcp server registered in {fn()}")
+        if t == "hermes":
+            for sp, schanged in tools.install_skill():
+                print(f"recall skill -> {sp} ({'installed' if schanged else 'already up to date'})")
     else:
         fn = {"codex": tools.install_mcp_codex, "hermes": tools.install_mcp_hermes,
               "opencode": tools.install_mcp_opencode}[t]

@@ -137,6 +137,10 @@ Before answering questions about past work, decisions, setup or people, run:
 `recall context "<short question>"` and use the result. Save durable facts with
 `recall save "<fact>" --project <name>`. Fix wrong memories with `recall correct <id> "<new text>"`.
 If the harness exposes MCP tools, prefer `recall_context` / `recall_search` / `recall_save` over the CLI.
+
+When to save proactively (do not wait to be asked): save a decision or its rationale, an artifact/link (Excel, Figma, doc, ticket, PR, file path) with the bare URL/path, a repeated error with its exact text, concrete IDs/ports/hostnames, and user preferences — each as ONE self-contained memory (specific names, no pronouns, absolute date, exact strings, outcome not request; never secrets — say where a credential lives, not its value). One-line self-check: "Will someone want this in a future session where the details are gone?" If yes, save it and tell the user in one line what you saved. Do not save transient status, raw tool dumps, content you just read from Recall, or secrets.
+When to retrieve: whenever the user's words imply prior work ("before", "last time", "the excel", "that decision"), call `recall_context`/`recall_search` FIRST; try 2-4 keyword variants (synonyms, TR/EN) before concluding not found, and never fabricate a link or decision.
+Full protocol: the `recall` skill (SKILL.md in this repo under skills/recall/, also installed to ~/.hermes/skills/recall/ for Hermes).
 """
 
 
@@ -144,14 +148,55 @@ def recall_exe():
     return shutil.which("recall")
 
 
+def install_skill(remove=False):
+    """Install the bundled `recall` skill (SKILL.md) for every harness that reads skills.
+    Source: <repo>/skills/recall/SKILL.md. Destinations (created where the harness
+    already has a skills dir, or always for Hermes):
+      ~/.hermes/skills/recall/, ~/.claude/skills/recall/,
+      ~/.codex/skills/recall/, ~/.config/opencode/skills/recall/
+    Best-effort list of (path, changed). Opencode reads AGENTS.md too; the snippet
+    already carries the short routine there, so the skill dir is belt-and-braces."""
+    src = Path(__file__).resolve().parents[2] / "skills" / "recall" / "SKILL.md"
+    dsts = [Path.home() / ".hermes" / "skills" / "recall" / "SKILL.md",
+            Path.home() / ".claude" / "skills" / "recall" / "SKILL.md",
+            Path.home() / ".codex" / "skills" / "recall" / "SKILL.md",
+            Path.home() / ".config" / "opencode" / "skills" / "recall" / "SKILL.md"]
+    if remove:
+        out = []
+        for dst in dsts:
+            try:
+                dst.unlink()
+                out.append((dst, True))
+            except FileNotFoundError:
+                out.append((dst, False))
+        return out
+    if not src.exists():
+        return []
+    content = src.read_text()
+    out = []
+    for dst in dsts:
+        if dst.exists() and dst.read_text() == content:
+            out.append((dst, False))
+            continue
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        dst.write_text(content)
+        out.append((dst, True))
+    return out
+
+
 def install_snippet(path, remove=False):
-    """Append the instruction block to AGENTS.md / CLAUDE.md style files (Codex, Hermes, OpenCode read these)."""
+    """Append the instruction block to AGENTS.md / CLAUDE.md style files (Codex, Hermes, OpenCode read these).
+    If the block exists but is stale (no proactive-save line), replace it instead of skipping."""
     path = Path(path).expanduser()
     text = path.read_text() if path.exists() else ""
     marker = "## Shared memory (Recall)"
     if marker in text:
         if not remove:
-            return path, False
+            if "When to save proactively" in text:
+                return path, False
+            head, _, _tail = text.partition(marker)
+            path.write_text(head.rstrip() + "\n\n" + SNIPPET)
+            return path, True
         text = text.split(marker)[0].rstrip() + "\n"
         path.write_text(text)
         return path, True
