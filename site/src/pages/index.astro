@@ -1,0 +1,1906 @@
+---
+import Demo from "../components/Demo.astro";
+
+interface QuickstartTab {
+  id: string;
+  titleTr: string;
+  titleEn: string;
+  code: string;
+  descriptionTr: string;
+  descriptionEn: string;
+}
+
+const tabs: QuickstartTab[] = [
+  {
+    id: "setup",
+    titleTr: "Kaynağı hazırla",
+    titleEn: "Prepare source",
+    code: `# Repository'yi klonla
+git clone https://github.com/Ecancan/recall
+cd recall
+
+# Yerel geliştirme ortamında kur
+python3 -m recall --help
+
+# Kuruluşu kontrol et
+recall doctor`,
+    descriptionTr: "Kaynak dizinine gidin. Komut satırına `recall` gücünü vermek için `PYTHONPATH`'i kaynak dizinine yönlendirin.",
+    descriptionEn: "Navigate to the source directory. Point `PYTHONPATH` at the source directory to enable `recall` from the shell.",
+  },
+  {
+    id: "query",
+    titleTr: "Kaydet ve sorgula",
+    titleEn: "Save and query",
+    code: `# Mevcut notlarınızı indeksle
+recall index ~/ObsidianVault
+
+# Manuel olarak yeni bir not kaydet
+recall save "Deploy uses a rolling update." --project api --tags deploy
+
+# Bağlam al
+recall context "deploy strategy" --project api --budget 200
+
+# Notlarda ara
+recall search "deploy" -n 3`,
+    descriptionTr: "`--project` ile arama kapsamı, `--budget` ile tahmini bağlam bütçesi. Eşleşme bulunamazsa boş metin.",
+    descriptionEn: "Use `--project` to scope retrieval, `--budget` to set the estimated context budget. No match returns an empty string.",
+  },
+  {
+    id: "integrate",
+    titleTr: "Araçları bağla",
+    titleEn: "Connect tools",
+    code: `# Kullandığınız araçlar için bağlayıcıları kur
+recall install claude
+recall install hermes
+recall install opencode
+
+# Her AI aracı için talimat dosyası. Kaldırmak için --remove ekleyin
+recall install codex`,
+    descriptionTr: "Claude Code prompt/stop hook ekler. Diğer araçlar için talimat dosyası yazar.",
+    descriptionEn: "Adds Claude Code prompt/stop hooks. Writes instruction files for other tools.",
+  },
+  {
+    id: "inspect",
+    titleTr: "Kontrol et",
+    titleEn: "Inspect",
+    code: `# Bellek durumunu kontrol et
+recall doctor
+
+# Kullanım metrikleri
+recall stats --json
+
+# Notları dışa aktar
+recall export --out memories.json
+
+# Yerel web arayüzünü başlat
+recall serve --port 8765`,
+    descriptionTr: "`stats` gerçek kullanım verilerini gösterir. Web arayüzü yalnızca 127.0.0.1'e bağlanır.",
+    descriptionEn: "`stats` reports actual usage. The web interface binds only to 127.0.0.1.",
+  },
+];
+
+const internals = [
+  { name: "privacy.py", tr: "Depolamadan önce filtrele.", en: "Filter before storage.", bodyTr: "Özel dizinler ve private: true notlar atlanır. Tanınan anahtar, token ve parola kalıpları kayıt sırasında maskelenir.", bodyEn: "Private directories and private: true notes are skipped. Recognized key, token and password patterns are redacted upon writing." },
+  { name: "store.py · text.py", tr: "Parçala, normalize et, sırala.", en: "Chunk, normalize, rank.", bodyTr: "Markdown parçaları SQLite FTS5 ile indekslenir. Türkçe/İngilizce normalizasyonu ve BM25 sıralaması ilgili kayıtları bulur.", bodyEn: "Markdown chunks are indexed with SQLite FTS5. Turkish/English normalization and BM25 ranking find relevant matches." },
+  { name: "context.py", tr: "Yalnızca ilgili cümleleri seç.", en: "Select relevant sentences.", bodyTr: "Varsayılan 350 token tahmini bütçesi içinde eşleşen cümleler seçilir. İlgili sonuç yoksa boş metin döner.", bodyEn: "Matching sentences are selected within the default 350 token estimated budget. No relevant match returns an empty string." },
+  { name: "tools.py", tr: "Aynı belleği araçlar arasında kullan.", en: "Use one memory across tools.", bodyTr: "Claude Code için prompt/stop hook’ları; Hermes, OpenCode ve Codex için talimat dosyaları. Diğer CLI’lar add-tool ve run ile bağlanır.", bodyEn: "Prompt/stop hooks for Claude Code; instruction files for Hermes, OpenCode and Codex. Other CLI tools connect through add-tool and run." },
+];
+
+const pythonExample = `from recall import Store, build_context
+
+store = Store()
+store.add("Deploy uses a rolling update.", project="api")
+text, matches = build_context(
+  store, "deploy strategy", budget=200, project="api"
+)
+print(text)
+store.close()`;
+
+const repoUrl = "https://github.com/Ecancan/recall";
+---
+<!doctype html>
+<html lang="tr">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#111111" />
+    <meta name="description" content="Recall, AI kodlama araçlarınız için yerel, paylaşılan bellek. SQLite FTS5 ile notların tamamını değil, ilgili cümleleri alın." />
+    <title>Recall · Ortak bellek. Daha az bağlam.</title>
+    <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='12' fill='%23111'/%3E%3Cpath d='M18 46V18h15a9 9 0 0 1 0 18H18m15 0 13 10' fill='none' stroke='%23fff' stroke-width='6'/%3E%3C/svg%3E" />
+    <style is:global>
+      :root {
+        --paper: #fafaf8;
+        --ink: #111;
+        --muted: #60605d;
+        --line: #d8d8d3;
+        --dark-line: #3a3a38;
+        --display: 'Instrument Serif', Georgia, serif;
+        --body: 'Inter Tight', Arial, sans-serif;
+        --mono: 'JetBrains Mono', monospace;
+        color-scheme: light;
+        scroll-behavior: smooth;
+        scroll-padding-top: 6rem;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        background: var(--paper);
+        color: var(--ink);
+        font-family: var(--body);
+        font-size: 17px;
+        line-height: 1.55;
+        -webkit-font-smoothing: antialiased;
+      }
+      ::selection {
+        background: #111;
+        color: #fff;
+      }
+      html[lang="tr"] [lang="en"],
+      html[lang="en"] [lang="tr"] {
+        display: none !important;
+      }
+      a {
+        color: inherit;
+        text-decoration-thickness: 1px;
+        text-underline-offset: 0.22em;
+      }
+      button,
+      input {
+        font: inherit;
+      }
+      button,
+      a {
+        -webkit-tap-highlight-color: transparent;
+      }
+      button {
+        cursor: pointer;
+      }
+      button:disabled {
+        cursor: wait;
+        opacity: 0.65;
+      }
+      a:focus-visible,
+      button:focus-visible,
+      input:focus-visible,
+      summary:focus-visible {
+        outline: 2px solid currentColor;
+        outline-offset: 5px;
+      }
+      svg {
+        display: block;
+        max-width: 100%;
+      }
+      h1,
+      h2,
+      h3,
+      p {
+        margin: 0;
+      }
+      h1,
+      h2 {
+        text-wrap: balance;
+        font-weight: 400;
+        font-family: var(--display);
+        line-height: 0.99;
+        letter-spacing: -0.035em;
+      }
+      h1 {
+        font-size: clamp(4rem, 7.4vw, 6rem);
+      }
+      h2 {
+        font-size: clamp(3rem, 5.4vw, 4.75rem);
+      }
+      h3 {
+        font-size: 1.4rem;
+        font-weight: 500;
+        line-height: 1.22;
+        letter-spacing: -0.02em;
+      }
+      p {
+        text-wrap: pretty;
+      }
+      code,
+      pre,
+      .mono {
+        font-family: var(--mono);
+        font-size: 0.77em;
+      }
+      pre {
+        line-height: 1.9;
+        tab-size: 2;
+        margin: 0;
+        overflow-x: auto;
+        scrollbar-color: #777 transparent;
+      }
+      pre code {
+        font-size: inherit;
+      }
+      .wrap {
+        width: min(1280px, calc(100% - 112px));
+        margin-inline: auto;
+      }
+      .skip {
+        position: fixed;
+        top: 8px;
+        left: 8px;
+        z-index: 100;
+        background: var(--ink);
+        color: white;
+        padding: 12px 18px;
+        transform: translateY(-160%);
+      }
+      .skip:focus {
+        transform: translateY(0);
+      }
+      .site-header {
+        border-bottom: 1px solid var(--line);
+        position: relative;
+        z-index: 5;
+      }
+      .header-inner {
+        display: flex;
+        align-items: center;
+        gap: 40px;
+        min-height: 89px;
+      }
+      .wordmark {
+        display: flex;
+        gap: 10px;
+        align-items: center;
+        text-decoration: none;
+        font-weight: 700;
+        font-size: 1.5rem;
+        letter-spacing: -0.06em;
+      }
+      .wordmark svg {
+        width: 27px;
+        height: 27px;
+      }
+      .header-nav {
+        display: flex;
+        gap: 28px;
+        margin-left: auto;
+        font-size: 0.85rem;
+      }
+      .header-nav a {
+        text-decoration: none;
+      }
+      .header-nav a:hover {
+        text-decoration: underline;
+      }
+      .language {
+        display: flex;
+        gap: 2px;
+        border: 1px solid var(--line);
+        padding: 3px;
+      }
+      .language button {
+        border: 0;
+        background: transparent;
+        min-width: 40px;
+        min-height: 32px;
+        font-size: 0.73rem;
+        font-weight: 500;
+      }
+      .language button[aria-pressed="true"] {
+        background: var(--ink);
+        color: white;
+      }
+      .language button:hover:not([aria-pressed="true"]) {
+        background: #e7e7e2;
+      }
+      .hero {
+        padding-block: 80px 0;
+        overflow: hidden;
+      }
+      .hero-grid {
+        display: grid;
+        grid-template-columns: 1.06fr 1fr;
+        gap: 40px;
+        align-items: center;
+      }
+      .hero-copy {
+        padding-bottom: 40px;
+      }
+      .hero-copy h1 em {
+        font-weight: 400;
+      }
+      .hero-intro {
+        margin-top: 27px;
+        font-size: 1.15rem;
+        max-width: 43ch;
+        color: var(--muted);
+        line-height: 1.65;
+      }
+      .hero-actions {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 14px;
+        margin-top: 33px;
+        align-items: center;
+      }
+      .button {
+        display: inline-flex;
+        justify-content: center;
+        align-items: center;
+        gap: 20px;
+        min-height: 50px;
+        padding: 13px 22px;
+        background: var(--ink);
+        color: #fff;
+        text-decoration: none;
+        border: 1px solid var(--ink);
+        font-size: 0.87rem;
+        font-weight: 500;
+        transition: background 0.2s, color 0.2s;
+      }
+      .button svg {
+        width: 17px;
+        height: 17px;
+      }
+      .button:hover {
+        background: #383836;
+      }
+      .text-link {
+        display: inline-flex;
+        gap: 10px;
+        align-items: center;
+        font-size: 0.87rem;
+        padding: 12px 8px;
+      }
+      .text-link svg {
+        width: 16px;
+      }
+      .hero-figure {
+        margin: 0;
+        position: relative;
+        align-self: stretch;
+        display: flex;
+        flex-direction: column;
+        justify-content: center;
+      }
+      .hero-figure svg {
+        width: 100%;
+        height: auto;
+      }
+      .hero-figure figcaption {
+        display: flex;
+        justify-content: space-between;
+        gap: 12px;
+        font-size: 0.65rem;
+        color: var(--muted);
+        margin-top: 8px;
+      }
+      .diagram-note {
+        fill: var(--paper);
+      }
+      .diagram-line {
+        stroke: var(--line);
+        stroke-width: 1;
+      }
+      .diagram-ink {
+        stroke: var(--ink);
+        stroke-width: 1.1;
+        fill: none;
+      }
+      .diagram-text {
+        fill: var(--muted);
+        font-family: var(--mono);
+        font-size: 9px;
+      }
+      .diagram-selected {
+        fill: var(--ink);
+      }
+      .diagram-flow {
+        stroke: var(--ink);
+        stroke-dasharray: 5 8;
+        animation: flow 4s linear infinite;
+      }
+      @keyframes flow {
+        to {
+          stroke-dashoffset: -52;
+        }
+      }
+      .selection-scan {
+        animation: scan 6s cubic-bezier(0.16, 1, 0.3, 1) infinite;
+        transform-origin: 170px 180px;
+      }
+      @keyframes scan {
+        0%, 15% {
+          transform: scaleX(0.12);
+          opacity: 0.3;
+        }
+        45%, 80% {
+          transform: scaleX(1);
+          opacity: 1;
+        }
+        100% {
+          transform: scaleX(0.12);
+          opacity: 0.3;
+        }
+      }
+      .hero-strip {
+        margin-top: 54px;
+        border-top: 1px solid var(--line);
+        display: flex;
+        justify-content: space-between;
+        gap: 20px;
+        padding: 25px 0;
+        font-size: 0.82rem;
+      }
+      .tool-list {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 22px;
+        font-weight: 500;
+      }
+      .manifesto {
+        background: var(--ink);
+        color: var(--paper);
+        padding: 90px 0;
+      }
+      .manifesto-inner {
+        display: grid;
+        grid-template-columns: 1.3fr 0.7fr;
+        gap: 85px;
+        align-items: flex-end;
+      }
+      .manifesto h2 {
+        max-width: 18ch;
+      }
+      .manifesto p {
+        color: #b9b9b3;
+        max-width: 44ch;
+        line-height: 1.75;
+      }
+      .manifesto p + p {
+        margin-top: 18px;
+      }
+      .manifesto strong {
+        color: var(--paper);
+        font-weight: 500;
+      }
+      .section {
+        padding: 104px 0;
+      }
+      .section + .section {
+        padding-top: 0;
+      }
+      .section-head {
+        display: flex;
+        gap: 40px;
+        justify-content: space-between;
+        align-items: flex-end;
+        margin-bottom: 45px;
+      }
+      .section-head h2 {
+        max-width: 18ch;
+      }
+      .section-head > p {
+        max-width: 38ch;
+        color: var(--muted);
+        font-size: 0.95rem;
+      }
+      .demo-shell {
+        border-top: 1px solid var(--line);
+        padding-top: 28px;
+      }
+      .sample-caption {
+        font-size: 0.76rem;
+        color: var(--muted);
+        margin-bottom: 18px;
+      }
+      .sample-caption span {
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+      }
+      .sample-caption svg {
+        width: 14px;
+        height: 14px;
+      }
+      .mechanism {
+        padding-bottom: 104px;
+      }
+      .mechanism-grid {
+        display: grid;
+        grid-template-columns: 0.8fr 1.2fr;
+        gap: 100px;
+      }
+      .mechanism-intro {
+        position: sticky;
+        top: 60px;
+        align-self: start;
+      }
+      .mechanism-intro p {
+        margin-top: 25px;
+        color: var(--muted);
+        max-width: 33ch;
+      }
+      .source-note {
+        display: inline-block;
+        margin-top: 28px;
+        font-size: 0.72rem;
+        color: var(--muted);
+      }
+      .mechanism-list {
+        margin: 0;
+        padding: 0;
+        list-style: none;
+      }
+      .mechanism-list li {
+        padding: 28px 0;
+        border-top: 1px solid var(--line);
+      }
+      .mechanism-list li:first-child {
+        padding-top: 0;
+        border-top: 0;
+      }
+      .mechanism-list code {
+        display: block;
+        color: var(--muted);
+        margin-bottom: 11px;
+        font-size: 0.72rem;
+      }
+      .mechanism-list h3 {
+        margin-bottom: 12px;
+      }
+      .mechanism-list p {
+        font-size: 0.97rem;
+        color: var(--muted);
+        max-width: 57ch;
+      }
+      .ownership {
+        background: #ededE9;
+        padding: 76px 0;
+      }
+      .ownership-grid {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 80px;
+      }
+      .ownership h2 {
+        font-size: clamp(2.8rem, 4vw, 3.8rem);
+        max-width: 17ch;
+      }
+      .ownership dl {
+        margin: 0;
+      }
+      .ownership dl > div {
+        padding: 18px 0;
+        border-bottom: 1px solid #ccc;
+      }
+      .ownership dl > div:first-child {
+        padding-top: 0;
+      }
+      .ownership dt {
+        font-size: 0.86rem;
+        font-weight: 500;
+        margin-bottom: 7px;
+      }
+      .ownership dd {
+        margin: 0;
+        color: var(--muted);
+        font-size: 0.88rem;
+      }
+      .ownership dd code {
+        font-size: 0.83em;
+      }
+      .privacy-caveat {
+        font-size: 0.78rem;
+        color: var(--muted);
+        margin-top: 22px;
+        max-width: 49ch;
+      }
+      .privacy-caveat strong {
+        font-weight: 500;
+        color: var(--ink);
+      }
+      .quickstart {
+        background: var(--ink);
+        color: var(--paper);
+      }
+      .quickstart .section-head > p {
+        color: #b9b9b3;
+      }
+      .quickstart code {
+        color: inherit;
+      }
+      .quickstart-grid {
+        display: grid;
+        grid-template-columns: 235px minmax(0, 1fr);
+        gap: 55px;
+      }
+      .steps {
+        display: flex;
+        flex-direction: column;
+        align-items: stretch;
+        border-top: 1px solid var(--dark-line);
+      }
+      .steps button {
+        display: flex;
+        align-items: center;
+        gap: 15px;
+        text-align: left;
+        border: 0;
+        border-bottom: 1px solid var(--dark-line);
+        padding: 20px 8px;
+        background: transparent;
+        color: #b9b9b3;
+        font-size: 0.91rem;
+      }
+      .steps button[aria-selected="true"] {
+        color: white;
+        background: #262624;
+      }
+      .steps button:hover {
+        background: #262624;
+      }
+      .steps button span:first-child {
+        font-family: var(--mono);
+        font-size: 0.7rem;
+      }
+      .steps button .step-arrow {
+        margin-left: auto;
+        width: 15px;
+        opacity: 0;
+      }
+      .steps button[aria-selected="true"] .step-arrow {
+        opacity: 1;
+      }
+      .code-window {
+        border: 1px solid var(--dark-line);
+        min-width: 0;
+        background: #161615;
+      }
+      .code-toolbar {
+        padding: 13px 22px;
+        border-bottom: 1px solid var(--dark-line);
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 16px;
+        color: #b9b9b3;
+        font-size: 0.7rem;
+      }
+      .copy-button {
+        background: transparent;
+        border: 1px solid #595956;
+        min-height: 35px;
+        min-width: 90px;
+        padding: 6px 12px;
+        font-size: 0.72rem;
+        color: var(--paper);
+      }
+      .copy-button:hover {
+        background: #373735;
+      }
+      .code-window pre {
+        padding: 26px;
+        font-size: 0.77rem;
+        min-height: 212px;
+        color: #f1f1ec;
+      }
+      .panel-description {
+        color: #b9b9b3;
+        font-size: 0.83rem;
+        line-height: 1.6;
+        margin-top: 18px;
+        max-width: 74ch;
+      }
+      .panel-description code {
+        font-size: 0.88em;
+      }
+      .quickstart [hidden] {
+        display: none !important;
+      }
+      .setup-foot {
+        display: flex;
+        gap: 22px;
+        justify-content: space-between;
+        margin-top: 28px;
+        padding-top: 22px;
+        border-top: 1px solid var(--dark-line);
+        color: #b9b9b3;
+        font-size: 0.75rem;
+      }
+      .copy-status {
+        min-height: 1.5em;
+        margin-top: 9px;
+        font-size: 0.75rem;
+        color: #b9b9b3;
+      }
+      .api-row {
+        border-top: 1px solid var(--dark-line);
+        margin-top: 58px;
+        padding-top: 44px;
+        display: grid;
+        grid-template-columns: 0.8fr 1.2fr;
+        gap: 60px;
+      }
+      .api-row h3 {
+        font-family: var(--display);
+        font-size: 2.4rem;
+        font-weight: 400;
+        letter-spacing: -0.025em;
+      }
+      .api-row p {
+        margin-top: 16px;
+        color: #b9b9b3;
+        font-size: 0.9rem;
+        max-width: 37ch;
+      }
+      .api-row pre {
+        font-size: 0.73rem;
+      }
+      .details-grid {
+        display: grid;
+        grid-template-columns: 0.8fr 1.2fr;
+        gap: 100px;
+      }
+      .details-grid h2 {
+        max-width: 14ch;
+      }
+      details {
+        border-bottom: 1px solid var(--line);
+        padding: 22px 0;
+      }
+      details:first-child {
+        border-top: 1px solid var(--line);
+      }
+      summary {
+        list-style: none;
+        cursor: pointer;
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        gap: 18px;
+        font-weight: 500;
+        font-size: 1rem;
+      }
+      summary::-webkit-details-marker {
+        display: none;
+      }
+      summary svg {
+        width: 17px;
+        height: 17px;
+        flex-shrink: 0;
+        transition: transform 0.2s;
+      }
+      details[open] summary svg {
+        transform: rotate(45deg);
+      }
+      details p {
+        margin-top: 17px;
+        color: var(--muted);
+        font-size: 0.94rem;
+        max-width: 63ch;
+      }
+      details code {
+        font-size: 0.83em;
+      }
+      .closing {
+        padding: 25px 0 85px;
+      }
+      .closing-inner {
+        border-top: 1px solid var(--line);
+        padding-top: 50px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 40px;
+      }
+      .closing h2 {
+        font-size: clamp(2.8rem, 4.5vw, 4rem);
+        max-width: 23ch;
+      }
+      .footer {
+        border-top: 1px solid var(--line);
+        padding: 27px 0;
+      }
+      .footer-inner {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 24px;
+      }
+      .footer .wordmark {
+        font-size: 1.1rem;
+      }
+      .footer .wordmark svg {
+        width: 20px;
+        height: 20px;
+      }
+      .footer p {
+        font-size: 0.73rem;
+        color: var(--muted);
+      }
+      .site-progress {
+        position: fixed;
+        bottom: 0;
+        left: 0;
+        height: 3px;
+        background: var(--ink);
+        width: 0;
+        z-index: 10;
+        pointer-events: none;
+      }
+      .hero-enter {
+        animation: enter 0.8s cubic-bezier(0.16, 1, 0.3, 1) both;
+      }
+      @keyframes enter {
+        from {
+          clip-path: inset(0 0 12% 0);
+          transform: translateY(12px);
+        }
+        to {
+          clip-path: inset(0);
+          transform: translateY(0);
+        }
+      }
+      @media (min-width: 1450px) {
+        .hero {
+          padding-top: 96px;
+        }
+        .hero-grid {
+          gap: 64px;
+        }
+        .hero-figure {
+          padding-inline: 10px;
+        }
+      }
+      @media (max-width: 1050px) {
+        .wrap {
+          width: calc(100% - 64px);
+        }
+        .hero-grid {
+          gap: 18px;
+        }
+        .hero h1 {
+          font-size: 4.8rem;
+        }
+        .manifesto-inner {
+          gap: 45px;
+        }
+        .mechanism-grid,
+        .details-grid {
+          gap: 54px;
+        }
+        .quickstart-grid {
+          grid-template-columns: 190px minmax(0, 1fr);
+          gap: 32px;
+        }
+        .ownership-grid {
+          gap: 45px;
+        }
+        .header-inner {
+          gap: 25px;
+        }
+        .header-nav {
+          gap: 18px;
+        }
+        .tool-list {
+          gap: 15px;
+        }
+        .hero-intro {
+          font-size: 1.02rem;
+        }
+        .hero-actions {
+          gap: 8px;
+        }
+      }
+      @media (max-width: 760px) {
+        .wrap {
+          width: calc(100% - 40px);
+        }
+        .header-inner {
+          min-height: 75px;
+          gap: 15px;
+        }
+        .header-nav {
+          display: none;
+        }
+        .language {
+          margin-left: auto;
+        }
+        .hero {
+          padding-top: 49px;
+        }
+        .hero-grid {
+          grid-template-columns: 1fr;
+          gap: 0;
+        }
+        .hero h1 {
+          font-size: clamp(3.8rem, 12vw, 5.8rem);
+          max-width: 12ch;
+        }
+        .hero-copy {
+          padding-bottom: 16px;
+        }
+        .hero-figure {
+          max-width: 540px;
+          width: 100%;
+          margin: 0 auto;
+        }
+        .hero-figure figcaption {
+          font-size: 0.61rem;
+        }
+        .hero-strip {
+          margin-top: 30px;
+          flex-direction: column;
+          gap: 14px;
+          padding: 22px 0;
+        }
+        .tool-list {
+          justify-content: space-between;
+          gap: 10px;
+          font-size: 0.79rem;
+        }
+        .manifesto {
+          padding: 65px 0;
+        }
+        .manifesto-inner {
+          grid-template-columns: 1fr;
+          gap: 30px;
+        }
+        .manifesto h2 {
+          max-width: 20ch;
+          font-size: 3.3rem;
+        }
+        .manifesto p {
+          max-width: 60ch;
+        }
+        .section,
+        .section + .section {
+          padding: 72px 0;
+        }
+        .section-head {
+          flex-direction: column;
+          align-items: flex-start;
+          gap: 24px;
+          margin-bottom: 32px;
+        }
+        .section-head > p {
+          max-width: 52ch;
+        }
+        .mechanism {
+          padding: 0 0 70px;
+        }
+        .mechanism-grid,
+        .details-grid,
+        .ownership-grid {
+          grid-template-columns: 1fr;
+          gap: 38px;
+        }
+        .mechanism-intro {
+          position: static;
+        }
+        .mechanism-intro p {
+          max-width: 52ch;
+        }
+        .mechanism-list li {
+          padding: 25px 0;
+        }
+        .mechanism-list li:first-child {
+          padding-top: 25px;
+          border-top: 1px solid var(--line);
+        }
+        .ownership {
+          padding: 60px 0;
+        }
+        .ownership h2 {
+          max-width: 20ch;
+        }
+        .privacy-caveat {
+          max-width: 58ch;
+        }
+        .quickstart-grid {
+          grid-template-columns: 1fr;
+          gap: 25px;
+        }
+        .steps {
+          flex-direction: row;
+          overflow-x: auto;
+          border-bottom: 1px solid var(--dark-line);
+        }
+        .steps button {
+          flex: 1;
+          white-space: nowrap;
+          padding: 16px 10px;
+          border: 0;
+          gap: 7px;
+          font-size: 0.75rem;
+          justify-content: center;
+        }
+        .steps button .step-arrow {
+          display: none;
+        }
+        .code-window pre {
+          padding: 20px;
+          font-size: 0.67rem;
+          min-height: 190px;
+        }
+        .code-toolbar {
+          padding: 10px 16px;
+        }
+        .api-row {
+          grid-template-columns: 1fr;
+          gap: 26px;
+          margin-top: 36px;
+          padding-top: 32px;
+        }
+        .api-row p {
+          max-width: 56ch;
+        }
+        .api-row pre {
+          font-size: 0.65rem;
+        }
+        .setup-foot {
+          flex-direction: column;
+          gap: 10px;
+        }
+        .details-grid h2 {
+          max-width: 17ch;
+        }
+        .closing {
+          padding-bottom: 55px;
+        }
+        .closing-inner {
+          flex-direction: column;
+          align-items: flex-start;
+          gap: 28px;
+          padding-top: 36px;
+        }
+        .footer-inner {
+          flex-wrap: wrap;
+        }
+        .footer p {
+          order: 3;
+          width: 100%;
+          font-size: 0.68rem;
+        }
+        .footer a:last-child {
+          margin-left: auto;
+        }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        *,
+        *::before,
+        *::after {
+          animation: none !important;
+          transition: none !important;
+          scroll-behavior: auto !important;
+        }
+        .site-progress {
+          display: none;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <a class="skip" href="#main"><span lang="tr">İçeriğe geç</span><span lang="en">Skip to content</span></a>
+    <header class="site-header">
+      <div class="wrap header-inner">
+        <a class="wordmark" href="#">
+          <svg viewBox="0 0 28 28" aria-hidden="true">
+            <path
+              d="M5 23V5h10a6 6 0 0 1 0 12H5m10 0 8 6"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2.8"
+            />
+          </svg>
+          recall
+        </a>
+        <nav class="header-nav" aria-label="Ana gezinme">
+          <a href="#demo" data-anchor="demo">
+            <span lang="tr">Deneyin</span>
+            <span lang="en">Try it</span>
+          </a>
+          <a href="#internals" data-anchor="internals">
+            <span lang="tr">Nasıl çalışır?</span>
+            <span lang="en">Internals</span>
+          </a>
+          <a href="#quickstart" data-anchor="quickstart">
+            <span lang="tr">Kurulum</span>
+            <span lang="en">Quickstart</span>
+          </a>
+        </nav>
+        <div class="language" role="group" aria-label="Language / Dil">
+          <button type="button" data-language="tr" aria-label="Türkçe" aria-pressed="true">
+            TR
+          </button>
+          <button type="button" data-language="en" aria-label="English" aria-pressed="false">
+            EN
+          </button>
+        </div>
+      </div>
+    </header>
+    <main id="main">
+      <section class="hero" aria-labelledby="hero-title">
+        <div class="wrap">
+          <div class="hero-grid">
+            <div class="hero-copy hero-enter">
+              <h1 id="hero-title">
+                <span lang="tr">
+                  Araç değişir.<br />
+                  <em>Bellek kalır.</em>
+                </span>
+                <span lang="en">
+                  Switch tools.<br />
+                  <em>Keep context.</em>
+                </span>
+              </h1>
+              <p class="hero-intro">
+                <span lang="tr">
+                  Claude Code'da aldığınız karar, sonraki oturumda kaybolmasın. Recall, yerel
+                  notlarınızdan ilgili cümleleri bulur ve kullandığınız AI aracına bağlam sağlar.
+                </span>
+                <span lang="en">
+                  A decision made in Claude Code should survive the next session. Recall finds
+                  relevant sentences in your local notes and supplies context to the AI tool you use.
+                </span>
+              </p>
+              <div class="hero-actions">
+                <a class="button" href="#quickstart">
+                  <span lang="tr">Yerel olarak kur</span>
+                  <span lang="en">Set up locally</span>
+                  <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+                    <path d="M3 10h13m-5-5 5 5-5 5" />
+                  </svg>
+                </a>
+                <a class="text-link" href="#demo">
+                  <span lang="tr">Bağlam seçimini gör</span>
+                  <span lang="en">See context selection</span>
+                  <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+                    <path d="M10 3v13m-5-5 5 5 5-5" />
+                  </svg>
+                </a>
+              </div>
+              <p class="hero-note">
+                <span lang="tr">
+                  Python 3.9+ · SQLite FTS5 · Harici çalışma zamanı bağımlılığı yok
+                </span>
+                <span lang="en">
+                  Python 3.9+ · SQLite FTS5 · No external runtime dependencies
+                </span>
+              </p>
+            </div>
+            <figure class="hero-figure">
+              <svg viewBox="0 0 560 420" role="img" aria-labelledby="memory-title memory-desc">
+                <title id="memory-title">Recall bağlam seçimi</title>
+                <desc id="memory-desc">
+                  Yerel notlar SQLite FTS5 ile aranır. Yalnızca seçilen cümleler AI aracına
+                  bağlam olarak gönderilir.
+                </desc>
+                <defs>
+                  <pattern id="paper-lines" width="14" height="14" patternUnits="userSpaceOnUse">
+                    <path d="M0 14H14" stroke="#e8e8e2" stroke-width=".5" />
+                  </pattern>
+                  <marker
+                    id="arrowhead"
+                    markerWidth="6"
+                    markerHeight="6"
+                    refX="5"
+                    refY="3"
+                    orient="auto"
+                  >
+                    <path d="m0 0 5 3-5 3" fill="none" stroke="#111" stroke-width="1" />
+                  </marker>
+                </defs>
+                <rect x="0" y="0" width="560" height="420" fill="url(#paper-lines)" />
+                <g transform="translate(35 46) rotate(-9 125 130)">
+                  <rect class="diagram-note" x="0" y="0" width="205" height="265" stroke="#c4c4be" />
+                  <path
+                    class="diagram-line"
+                    d="M20 36h134M20 58h166M20 76h148M20 94h165M20 130h153M20 148h165M20 166h129M20 202h165M20 220h148M20 238h123"
+                  />
+                </g>
+                <g transform="translate(48 36) rotate(-4 125 130)">
+                  <rect class="diagram-note" width="205" height="265" stroke="#c4c4be" />
+                  <path
+                    class="diagram-line"
+                    d="M20 36h134M20 58h166M20 76h148M20 94h165M20 130h153M20 148h165M20 166h129M20 202h165M20 220h148M20 238h123"
+                  />
+                </g>
+                <g transform="translate(62 29)">
+                  <rect class="diagram-note" width="205" height="265" stroke="#111" />
+                  <text x="18" y="28" class="diagram-text">architecture.md</text>
+                  <path
+                    class="diagram-line"
+                    d="M18 47h166M18 65h156M18 83h162M18 101h119M18 158h152M18 176h165M18 194h129M18 226h165M18 244h96"
+                  />
+                  <rect class="diagram-selected" x="14" y="117" width="175" height="22" />
+                  <text
+                    x="20"
+                    y="131"
+                    fill="#fff"
+                    font-family="JetBrains Mono,monospace"
+                    font-size="8"
+                  >
+                    Deploy uses a rolling update.
+                  </text>
+                </g>
+                <path
+                  class="diagram-ink diagram-flow"
+                  d="M267 157h45v-10h31"
+                  marker-end="url(#arrowhead)"
+                />
+                <g transform="translate(345 109)">
+                  <ellipse cx="48" cy="12" rx="48" ry="12" fill="#fafaf8" stroke="#111" />
+                  <path
+                    d="M0 12v47c0 16 96 16 96 0V12"
+                    fill="#fafaf8"
+                    stroke="#111"
+                  />
+                  <path d="M0 35c0 16 96 16 96 0" class="diagram-ink" />
+                  <text x="48" y="95" text-anchor="middle" class="diagram-text">SQLite FTS5</text>
+                  <text x="48" y="111" text-anchor="middle" class="diagram-text">BM25 / local</text>
+                </g>
+                <path
+                  class="diagram-ink diagram-flow"
+                  d="M393 224v44h1h-38"
+                  marker-end="url(#arrowhead)"
+                />
+                <g transform="translate(168 261)">
+                  <rect width="187" height="66" fill="#111" />
+                  <text
+                    x="15"
+                    y="20"
+                    fill="#aaa"
+                    font-family="JetBrains Mono,monospace"
+                    font-size="8"
+                  >
+                    selected context
+                  </text>
+                  <text
+                    x="15"
+                    y="39"
+                    fill="#fff"
+                    font-family="JetBrains Mono,monospace"
+                    font-size="8"
+                  >
+                    Deploy uses a
+                  </text>
+                  <text
+                    x="15"
+                    y="53"
+                    fill="#fff"
+                    font-family="JetBrains Mono,monospace"
+                    font-size="8"
+                  >
+                    rolling update.
+                  </text>
+                  <rect
+                    class="selection-scan"
+                    x="14"
+                    y="62"
+                    width="159"
+                    height="1"
+                    fill="#fff"
+                  />
+                </g>
+                <path
+                  class="diagram-ink diagram-flow"
+                  d="M355 294h111v-31"
+                  marker-end="url(#arrowhead)"
+                />
+                <rect x="447" y="229" width="39" height="32" fill="#fafaf8" stroke="#111" />
+                <path
+                  d="m456 240-4 5 4 5m21-10 4 5-4 5m-10-13-4 16"
+                  class="diagram-ink"
+                />
+                <text x="466" y="214" text-anchor="middle" class="diagram-text">AI tool</text>
+                <path
+                  d="M62 357h423M62 353v8m423-8v8"
+                  class="diagram-line"
+                />
+                <text x="62" y="381" class="diagram-text">NOTES STAY LOCAL</text>
+                <text x="485" y="381" text-anchor="end" class="diagram-text">
+                  SENTENCES BECOME CONTEXT
+                </text>
+              </svg>
+              <figcaption>
+                <span lang="tr">Örnek veri · not → eşleşme → bağlam</span>
+                <span lang="en">Illustrative data · note → match → context</span>
+                <span>src/recall/context.py</span>
+              </figcaption>
+            </figure>
+          </div>
+          <div class="hero-strip">
+            <p>
+              <span lang="tr">Aynı yerel bellek.</span>
+              <span lang="en">The same local memory.</span>
+            </p>
+            <div class="tool-list">
+              <span>Claude Code</span>
+              <span>Hermes</span>
+              <span>OpenCode</span>
+              <span>Codex</span>
+              <span>Python API</span>
+            </div>
+          </div>
+        </div>
+      </section>
+      <section class="manifesto">
+        <div class="wrap manifesto-inner">
+          <h2>
+            <span lang="tr">
+              Notun tamamı değil.<br />
+              Gereken cümle.
+            </span>
+            <span lang="en">
+              The sentence you need.<br />
+              Not the entire note.
+            </span>
+          </h2>
+          <div>
+            <p>
+              <span lang="tr">
+                Proje kararları, kurulum notları, geçmiş oturumlar. Hepsini her soruya eklemek
+                yerine Recall, soruyla eşleşen cümleleri seçer.
+              </span>
+              <span lang="en">
+                Project decisions, setup notes, previous sessions. Instead of attaching all of
+                them to every question, Recall selects sentences that match.
+              </span>
+            </p>
+            <p>
+              <span lang="tr">
+                Bağlam için varsayılan bütçe <strong>350 tahmini token.</strong> Eşleşme yoksa
+                eklenen bağlam da yok.
+              </span>
+              <span lang="en">
+                The default context budget is <strong>350 estimated tokens.</strong> No match
+                means no added context.
+              </span>
+            </p>
+          </div>
+        </div>
+      </section>
+      <section class="section" id="demo" aria-labelledby="demo-heading">
+        <div class="wrap">
+          <div class="section-head">
+            <h2 id="demo-heading">
+              <span lang="tr">Bağlamı yakından görün.</span>
+              <span lang="en">Look inside the context.</span>
+            </h2>
+            <p>
+              <span lang="tr">
+                Bir notla başlayın. Soruyu değiştirin. AI aracına gönderilecek seçimin nasıl
+                küçüldüğünü görün.
+              </span>
+              <span lang="en">
+                Start with a note. Change the query. See how the selected context gets smaller
+                before it reaches your AI tool.
+              </span>
+            </p>
+          </div>
+          <div class="demo-shell">
+            <p class="sample-caption">
+              <span lang="tr">
+                Etkileşimli örnek. Veriler temsili; tarayıcıda gerçek notlarınız okunmaz.
+              </span>
+              <span lang="en">
+                Interactive illustration. Sample data only; your real notes are not read in the
+                browser.
+              </span>
+            </p>
+            <Demo activeLanguage="tr" />
+          </div>
+        </div>
+      </section>
+      <section class="mechanism" id="internals" aria-labelledby="internals-heading">
+        <div class="wrap">
+          <div class="mechanism-grid">
+            <div class="mechanism-intro">
+              <h2 id="internals-heading">
+                <span lang="tr">İçeride olanlar.</span>
+                <span lang="en">What happens inside.</span>
+              </h2>
+              <p>
+                <span lang="tr">
+                  Embedding servisi yok. Ayrı bir vektör veritabanı yok. Python standart
+                  kütüphanesi ve yerel SQLite dosyası var.
+                </span>
+                <span lang="en">
+                  No embedding service. No separate vector database. Python's standard library
+                  and a local SQLite file do the work.
+                </span>
+              </p>
+              <span class="source-note mono">src/recall/</span>
+            </div>
+            <ul class="mechanism-list">
+              {internals.map(item => (
+                <li>
+                  <code>{item.name}</code>
+                  <h3>
+                    <span lang="tr">{item.tr}</span>
+                    <span lang="en">{item.en}</span>
+                  </h3>
+                  <p>
+                    <span lang="tr">{item.bodyTr}</span>
+                    <span lang="en">{item.bodyEn}</span>
+                  </p>
+                </li>
+              ))}
+            </ul>
+          </div>
+          <div class="architecture-foot">
+            <p>
+              <span lang="tr">
+                Ortak cache, her yazmada güncellenen nesil numarasına bağlıdır.
+              </span>
+              <span lang="en">
+                A shared cache is keyed to a generation counter updated on writes.
+              </span>
+            </p>
+            <span class="mono">SQLite · WAL · BM25</span>
+          </div>
+        </div>
+      </section>
+      <section class="ownership">
+        <div class="wrap ownership-grid">
+          <div>
+            <h2 aria-hidden="true">
+              <span lang="tr">
+                Notlar yerelde.<br />
+                Seçilen bağlam araçta.
+              </span>
+              <span lang="en">
+                Notes stay local.<br />
+                Context goes to the tool.
+              </span>
+            </h2>
+            <p class="privacy-caveat">
+              <strong>
+                <span lang="tr">Filtre, güvenlik garantisi değildir.</span>
+                <span lang="en">A filter is not a security guarantee.</span>
+              </strong>
+              <span lang="tr">
+                Redaksiyon tanınan kalıplara dayanır. Hassas notları ayrı tutun ve AI aracınızın
+                veri politikasını kontrol edin.
+              </span>
+              <span lang="en">
+                Redaction relies on recognized patterns. Keep sensitive notes separate and check
+                your AI tool's data policy.
+              </span>
+            </p>
+          </div>
+          <dl>
+            <div>
+              <dt>
+                <span lang="tr">Diskinizde ne tutulur?</span>
+                <span lang="en">What stays on disk?</span>
+              </dt>
+              <dd>
+                <span lang="tr">
+                  Filtrelenmiş notlar, indeks, cache ve kullanım kayıtları
+                  <code class="mono">~/.recall/recall.db</code> içinde. Konumu
+                  <code class="mono">RECALL_HOME</code> ile değiştirin.
+                </span>
+                <span lang="en">
+                  Filtered notes, the index, cache and usage records in
+                  <code class="mono">~/.recall/recall.db</code>. Set
+                  <code class="mono">RECALL_HOME</code> to change the location.
+                </span>
+              </dd>
+            </div>
+            <div>
+              <dt>
+                <span lang="tr">AI aracı ne alır?</span>
+                <span lang="en">What does the AI tool receive?</span>
+              </dt>
+              <dd>
+                <span lang="tr">
+                  Bağlam akışında, bütçe içinde seçilen eşleşen cümleleri ve kaynak başlıklarını
+                  alır. Tüm not varsayılan olarak eklenmez.
+                </span>
+                <span lang="en">
+                  The context workflow supplies matching sentences and source titles within the
+                  budget. It does not attach entire notes by default.
+                </span>
+              </dd>
+            </div>
+            <div>
+              <dt>
+                <span lang="tr">Yerel web arayüzü</span>
+                <span lang="en">Local web interface</span>
+              </dt>
+              <dd>
+                <span lang="tr">
+                  <code class="mono">recall serve</code> yalnızca
+                  <code class="mono">127.0.0.1</code> üzerinde açılır. Arama, son kayıtlar ve
+                  tasarruf verilerini tarayıcıda gösterir.
+                </span>
+                <span lang="en">
+                  <code class="mono">recall serve</code> binds only to
+                  <code class="mono">127.0.0.1</code>. Browse search results, recent memories
+                  and savings locally.
+                </span>
+              </dd>
+            </div>
+          </dl>
+        </div>
+      </section>
+      <section class="section quickstart" id="quickstart" aria-labelledby="quickstart-heading">
+        <div class="wrap">
+          <div class="section-head">
+            <h2 id="quickstart-heading">
+              <span lang="tr">Terminalden başlayın.</span>
+              <span lang="en">Start in your terminal.</span>
+            </h2>
+            <p>
+              <span lang="tr">
+                Yerel kaynak kopyanızdan çalıştırın. Python 3.9+ ve FTS5 destekli SQLite gerekir.
+              </span>
+              <span lang="en">
+                Run from your local source checkout. Requires Python 3.9+ and SQLite with FTS5
+                support.
+              </span>
+            </p>
+          </div>
+          <div class="quickstart-grid">
+            <div class="steps" role="tablist" aria-label="Quickstart">
+              {tabs.map((tab, index) => (
+                <button
+                  type="button"
+                  role="tab"
+                  id={`tab-${tab.id}`}
+                  aria-controls={`panel-${tab.id}`}
+                  aria-selected={index === 0 ? 'true' : 'false'}
+                  tabindex={index === 0 ? 0 : -1}
+                  data-index={index}
+                  data-tab={tab.id}
+                >
+                  <span>{String(index + 1).padStart(2, '0')}</span>
+                  <span lang="tr">{tab.titleTr}</span>
+                  <span lang="en">{tab.titleEn}</span>
+                  <svg class="step-arrow" viewBox="0 0 20 20" stroke="currentColor" fill="none" aria-hidden="true">
+                    <path d="M3 10h13m-5-5 5 5-5 5" />
+                  </svg>
+                </button>
+              ))}
+            </div>
+            <div>
+              {tabs.map((tab, index) => (
+                <div
+                  role="tabpanel"
+                  id={`panel-${tab.id}`}
+                  aria-labelledby={`tab-${tab.id}`}
+                  tabindex="0"
+                  hidden={index !== 0}
+                >
+                  <div class="code-window">
+                    <div class="code-toolbar">
+                      <span class="mono">
+                        {tab.id === 'setup' && 'sh · source checkout'}
+                        {tab.id === 'query' && 'sh · recall'}
+                        {tab.id === 'integrate' && 'sh · agent integration'}
+                        {tab.id === 'inspect' && 'sh · diagnostics'}
+                      </span>
+                      <button class="copy-button" type="button" data-tab={tab.id}>
+                        <span lang="tr">Kopyala</span>
+                        <span lang="en">Copy</span>
+                      </button>
+                    </div>
+                    <pre><code>{tab.code}</code></pre>
+                  </div>
+                  <p class="panel-description">
+                    <span lang="tr">{tab.descriptionTr}</span>
+                    <span lang="en">{tab.descriptionEn}</span>
+                  </p>
+                </div>
+              ))}
+              <p class="copy-status" aria-live="polite" role="status"></p>
+            </div>
+          </div>
+          <div class="setup-foot">
+            <span lang="tr">
+              Hook kurulumu için kaynak dizininizi ve Python yolunu erişilebilir tutun.
+            </span>
+            <span lang="en">
+              Keep the source checkout and Python path available for installed hooks.
+            </span>
+            <span class="mono">python3 -m recall --help</span>
+          </div>
+          <div class="api-row">
+            <div>
+              <h3>
+                <span lang="tr">Python'dan da çağırın.</span>
+                <span lang="en">Call it from Python.</span>
+              </h3>
+              <p>
+                <span lang="tr">
+                  CLI ile aynı Store ve bağlam seçimi. Kendi aracınızda bütçeyi ve proje kapsamını
+                  açıkça belirleyin.
+                </span>
+                <span lang="en">
+                  The same Store and context selection as the CLI. Set the budget and project
+                  scope explicitly in your own tool.
+                </span>
+              </p>
+            </div>
+            <pre><code>{pythonExample}</code></pre>
+          </div>
+        </div>
+      </section>
+      <section class="section" aria-labelledby="questions-heading">
+        <div class="wrap details-grid">
+          <h2 id="questions-heading">
+            <span lang="tr">Kurulumdan önce.</span>
+            <span lang="en">Before you install.</span>
+          </h2>
+          <div>
+            <details>
+              <summary>
+                <span lang="tr">Bu bir anlamsal arama servisi mi?</span>
+                <span lang="en">Is this a semantic search service?</span>
+                <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" aria-hidden="true">
+                  <path d="M10 3v14M3 10h14" />
+                </svg>
+              </summary>
+              <p>
+                <span lang="tr">
+                  Hayır. Recall, SQLite FTS5 ve BM25 ile sözcük tabanlı arama yapar. Türkçe/İngilizce
+                  normalizasyonu, takma adlar ve sınırlı yazım düzeltmesi kullanır. Embedding veya
+                  reranker içermez.
+                </span>
+                <span lang="en">
+                  No. Recall uses lexical retrieval with SQLite FTS5 and BM25, Turkish/English
+                  normalization, aliases and limited spelling correction. It does not include
+                  embeddings or a reranker.
+                </span>
+              </p>
+            </details>
+            <details>
+              <summary>
+                <span lang="tr">Token tasarrufu ne kadar?</span>
+                <span lang="en">How many tokens does it save?</span>
+                <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" aria-hidden="true">
+                  <path d="M10 3v14M3 10h14" />
+                </svg>
+              </summary>
+              <p>
+                <span lang="tr">
+                  README, tüm notu göndermeye kıyasla %92–95 azalma bildirir. Bu sabit bir garanti
+                  değildir. Sonuç, not uzunluğuna, soruya ve bütçeye bağlıdır. Token sayıları tahminidir;
+                  kendi kullanımınızı <code class="mono">recall stats</code> ile izleyin.
+                </span>
+                <span lang="en">
+                  The README reports a 92–95% reduction compared with sending entire notes. This is not
+                  a fixed guarantee. Results depend on note length, query and budget. Token counts are
+                  estimates; track your own usage with <code class="mono">recall stats</code>.
+                </span>
+              </p>
+            </details>
+            <details>
+              <summary>
+                <span lang="tr">Her araç otomatik kaydeder mi?</span>
+                <span lang="en">Does every tool save automatically?</span>
+                <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" aria-hidden="true">
+                  <path d="M10 3v14M3 10h14" />
+                </svg>
+              </summary>
+              <p>
+                <span lang="tr">
+                  Entegrasyonlar aynı değildir. Claude Code'un prompt/stop hook'ları bağlam ekler ve
+                  tamamlanan konuşmayı kaydeder. Hermes, OpenCode ve Codex kurulumu kullanım talimatı
+                  ekler. Elle kayıt için <code class="mono">recall save</code> kullanın.
+                </span>
+                <span lang="en">
+                  Integrations differ. Claude Code prompt/stop hooks inject context and save finished
+                  turns. Hermes, OpenCode and Codex installation adds usage instructions. Use
+                  <code class="mono">recall save</code> for explicit writes.
+                </span>
+              </p>
+            </details>
+            <details>
+              <summary>
+                <span lang="tr">Bir bilgi değişirse ne olur?</span>
+                <span lang="en">What if a fact changes?</span>
+                <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" aria-hidden="true">
+                  <path d="M10 3v14M3 10h14" />
+                </svg>
+              </summary>
+              <p>
+                <span lang="tr">
+                  <code class="mono">recall correct</code> yeni kaydı oluşturur; eski kayıt geçmiş
+                  olarak kalır. Tekrarlanan içerik tekilleştirilir. Bir kaydı silmek için ayrıca
+                  <code class="mono">recall forget</code> komutu vardır.
+                </span>
+                <span lang="en">
+                  <code class="mono">recall correct</code> creates a replacement and keeps the old
+                  record as history. Duplicate content is deduplicated. A separate
+                  <code class="mono">recall forget</code> command deletes a memory.
+                </span>
+              </p>
+            </details>
+          </div>
+        </div>
+      </section>
+      <section class="closing">
+        <div class="wrap closing-inner">
+          <h2>
+            <span lang="tr">
+              Bir sonraki oturuma<br />
+              <em>bağlamla başlayın.</em>
+            </span>
+            <span lang="en">
+              Start the next session<br />
+              <em>with context.</em>
+            </span>
+          </h2>
+          <a class="button" href="#quickstart">
+            <span lang="tr">Kurulum komutlarını aç</span>
+            <span lang="en">Open setup commands</span>
+            <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+              <path d="M3 10h13m-5-5 5 5-5 5" />
+            </svg>
+          </a>
+        </div>
+      </section>
+    </main>
+    <footer class="footer">
+      <div class="wrap footer-inner">
+        <a class="wordmark" href="#" aria-label="Recall">
+          <svg viewBox="0 0 28 28" aria-hidden="true">
+            <path
+              d="M5 23V5h10a6 6 0 0 1 0 12H5m10 0 8 6"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2.8"
+            />
+          </svg>
+          recall
+        </a>
+        <p>
+          MIT · Python 3.9+ · SQLite FTS5
+          <span lang="tr">· Yerel kaynak kopyasından çalışır</span>
+          <span lang="en">· Runs from a local source checkout</span>
+        </p>
+        <a href="#">↑</a>
+      </div>
+    </footer>
+    <div class="site-progress" aria-hidden="true"></div>
+    <script is:inline>
+      (function () {
+        const root = document.documentElement;
+        const setLanguage = (language) => {
+          const lang = language === 'en' ? 'en' : 'tr';
+          root.lang = lang;
+          document.title = lang === 'en' ? 'Recall · Shared memory. Less context.' : 'Recall · Ortak bellek. Daha az bağlam.';
+          document.querySelector('meta[name="description"]').content =
+            lang === 'en'
+              ? 'Local shared memory for AI coding tools. Recall uses SQLite FTS5 to retrieve relevant sentences instead of entire notes.'
+              : 'Recall, AI kodlama araçlarınız için yerel ve paylaşılan bellek. SQLite FTS5 ile notların tamamını değil, ilgili cümleleri alın.';
+          try {
+            localStorage.setItem('recall-lang', lang);
+          } catch (e) {}
+        };
+        document.querySelectorAll('[data-language]').forEach((button) => {
+          button.addEventListener('click', () => {
+            const lang = button.getAttribute('data-language');
+            setLanguage(lang);
+            document.querySelectorAll('[data-language]').forEach((btn) => {
+              btn.setAttribute('aria-pressed', btn === button ? 'true' : 'false');
+            });
+          });
+        });
+        const stored = localStorage.getItem('recall-lang');
+        if (stored === 'en') {
+          setLanguage('en');
+          document.querySelectorAll('[data-language]').forEach((btn) => {
+            btn.setAttribute('aria-pressed', btn.getAttribute('data-language') === 'en' ? 'true' : 'false');
+          });
+        }
+        const tabs = Array.from(document.querySelectorAll('[data-tab]'));
+        const copyStatus = document.querySelector('.copy-status');
+        const selectTab = (tab) => {
+          const tabId = tab.getAttribute('data-tab');
+          tabs.forEach((t) => {
+            const selected = t === tab;
+            t.setAttribute('aria-selected', selected ? 'true' : 'false');
+            t.tabIndex = selected ? 0 : -1;
+            const panel = document.getElementById(`panel-${t.getAttribute('data-tab')}`);
+            panel.hidden = !selected;
+          });
+          copyStatus.textContent = '';
+        };
+        tabs.forEach((tab) => {
+          tab.addEventListener('click', () => selectTab(tab));
+          tab.addEventListener('keydown', (e) => {
+            const index = parseInt(tab.getAttribute('data-index'), 10);
+            let nextIndex;
+            if (e.key === 'ArrowDown' || e.key === 'ArrowRight') {
+              nextIndex = (index + 1) % tabs.length;
+            } else if (e.key === 'ArrowUp' || e.key === 'ArrowLeft') {
+              nextIndex = (index - 1 + tabs.length) % tabs.length;
+            } else if (e.key === 'Home') {
+              nextIndex = 0;
+            } else if (e.key === 'End') {
+              nextIndex = tabs.length - 1;
+            } else return;
+            e.preventDefault();
+            selectTab(tabs[nextIndex]);
+            tabs[nextIndex].focus();
+          });
+        });
+        const updateStepsOrientation = () => {
+          const steps = document.querySelector('.steps');
+          if (steps) {
+            steps.setAttribute(
+              'aria-orientation',
+              window.matchMedia('(max-width: 760px)').matches ? 'horizontal' : 'vertical',
+            );
+          }
+        };
+        updateStepsOrientation();
+        window.addEventListener('resize', updateStepsOrientation);
+        const copyButtons = document.querySelectorAll('.copy-button');
+        copyButtons.forEach((button) => {
+          button.addEventListener('click', async () => {
+            const codeWindow = button.closest('.code-window');
+            const code = codeWindow.querySelector('code').textContent;
+            button.disabled = true;
+            try {
+              await navigator.clipboard.writeText(code);
+              copyStatus.textContent = root.lang === 'en' ? 'Commands copied.' : 'Komutlar kopyalandı.';
+            } catch (err) {
+              const range = document.createRange();
+              range.selectNodeContents(codeWindow.querySelector('code'));
+              const selection = window.getSelection();
+              selection.removeAllRanges();
+              selection.addRange(range);
+              copyStatus.textContent =
+                root.lang === 'en'
+                  ? 'Clipboard unavailable. Commands selected; copy them manually.'
+                  : 'Panoya erişilemiyor. Komutlar seçildi; elle kopyalayın.';
+            } finally {
+              button.disabled = false;
+            }
+          });
+        });
+        const progress = document.querySelector('.site-progress');
+        if (progress) {
+          const updateProgress = () => {
+            const max = root.scrollHeight - innerHeight;
+            progress.style.width = max > 0 ? (scrollY / max) * 100 + '%' : '0%';
+          };
+          addEventListener('scroll', updateProgress, { passive: true });
+          updateProgress();
+        }
+        const anchors = document.querySelectorAll('[data-anchor]');
+        anchors.forEach((anchor) => {
+          anchor.addEventListener('click', (e) => {
+            const target = e.target.closest('a'); const
+              href = target.getAttribute('href');
+            const id = href.replace('#', '');
+            const targetEl = document.getElementById(id);
+            if (targetEl) {
+              e.preventDefault();
+              const headerHeight = document.querySelector('.site-header').offsetHeight;
+              const top = targetEl.getBoundingClientRect().top + window.pageYOffset - headerHeight - 20;
+              window.scrollTo({ top, behavior: 'smooth' });
+              history.pushState(null, '', href);
+            }
+          });
+        });
+        try {
+          new MutationObserver((mutations) => {
+            mutations.forEach((m) => {
+              if (m.attributeName === 'lang' && m.target === root) {
+                const event = new CustomEvent('recall:languagechange', {
+                  detail: { language: root.lang },
+                });
+                document.dispatchEvent(event);
+              }
+            });
+          }).observe(root, { attributes: true });
+        } catch (e) {}
+      })();
+    </script>
+  </body>
+</html>

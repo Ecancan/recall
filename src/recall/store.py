@@ -210,7 +210,7 @@ class Store:
     def index_dir(self, path, exts=(".md", ".txt"), prune=True):
         """Incremental: unchanged files are skipped by mtime+size. Secrets/private notes never enter."""
         root = Path(path).expanduser().resolve()
-        stats = dict(new=0, updated=0, same=0, private=0, sensitive=0, redacted_files=0, removed=0)
+        stats = dict(new=0, updated=0, same=0, private=0, sensitive=0, removed=0)
         seen = set()
         for f in sorted(root.rglob("*")):
             rel = f.relative_to(root).parts
@@ -427,6 +427,17 @@ class Store:
             "saved_percent": round((full - out) / full * 100, 1) if full else 0.0,
             "db_mb": round(os.path.getsize(self.home / "recall.db") / 1e6, 2),
         }
+
+    def prune(self, days=90):
+        """Housekeeping: drop old events/ledger rows, stale cache, then compact the file."""
+        cut = time.time() - days * 86400
+        n = self.db.execute("DELETE FROM events WHERE ts<?", (cut,)).rowcount
+        n += self.db.execute("DELETE FROM ledger WHERE ts<?", (cut,)).rowcount
+        n += self.db.execute("DELETE FROM cache WHERE gen<?", (self._gen(),)).rowcount
+        self.db.execute("INSERT INTO fts(fts) VALUES('optimize')")
+        self.db.commit()
+        self.db.execute("VACUUM")
+        return n
 
     def close(self):
         self.db.close()

@@ -8,3 +8,4 @@ dist/
 .vscode/
 *.db
 *.sqlite
+node_modules/

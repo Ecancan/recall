@@ -1,0 +1,27 @@
+---
+// Base layout for Recall site
+---
+
+<!doctype html>
+<html lang={Astro.props.lang || 'tr'}>
+    <head>
+        <meta charset="utf-8" />
+        <meta name="viewport" content="width=device-width" />
+        <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+        <meta name="generator" content={Astro.generator} />
+        <slot name="head" />
+    </head>
+    <body>
+        <slot />
+        
+        <script>
+            // Language persistence
+            if (typeof window !== 'undefined') {
+                const savedLang = localStorage.getItem('recall-lang');
+                if (savedLang && savedLang !== document.documentElement.lang) {
+                    document.documentElement.lang = savedLang;
+                }
+            }
+        </script>
+    </body>
+</html>

@@ -1,6 +1,5 @@
 """Tiny local web UI (stdlib only): search box, recent memories, savings. Binds to 127.0.0.1 only."""
 import html
-import json
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from urllib.parse import parse_qs, urlparse
 
@@ -31,7 +30,7 @@ def render(store, q):
     return f"{body}<h4>Context ({len(text) // 4} tokens)</h4><pre>{html.escape(text)}</pre>"
 
 
-def serve(home, port=8765):
+def make_server(home, port=8765):
     class H(BaseHTTPRequestHandler):
         def do_GET(self):
             q = parse_qs(urlparse(self.path).query).get("q", [""])[0]
@@ -47,11 +46,16 @@ def serve(home, port=8765):
             self.end_headers()
             self.wfile.write(data)
 
-        def log_message(self, *a):
+        def log_message(self, format, *args):  # noqa: A002 - quiet server
             pass
 
-    print(f"Recall UI: http://127.0.0.1:{port}  (Ctrl+C to stop)")
+    return HTTPServer(("127.0.0.1", port), H)
+
+
+def serve(home, port=8765):
+    srv = make_server(home, port)
+    print(f"Recall UI: http://127.0.0.1:{srv.server_port}  (Ctrl+C to stop)")
     try:
-        HTTPServer(("127.0.0.1", port), H).serve_forever()
+        srv.serve_forever()
     except KeyboardInterrupt:
         pass

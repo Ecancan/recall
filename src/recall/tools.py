@@ -13,6 +13,9 @@ from . import context as ctx
 
 MIN_PROMPT = 12          # shorter prompts ("ok", "devam") never trigger a lookup
 MAX_SAVE = 6000          # chars of one saved turn
+# prompts no human typed: slash commands, system/agent notifications
+SYNTHETIC = ("/", "<task-notification", "<system-reminder", "<agent-message", "<command-",
+             "<local-command", "Another Claude session sent a message")
 
 
 # ---------------------------------------------------------------- hook handlers
@@ -27,9 +30,8 @@ def _read_stdin():
 def hook_prompt(store, payload, tool="claude", budget=350):
     """UserPromptSubmit: inject only relevant memory. Prints nothing when nothing matches."""
     prompt = (payload.get("prompt") or payload.get("user_prompt") or "").strip()
-    if len(prompt) < MIN_PROMPT or prompt.startswith("/"):
+    if len(prompt) < MIN_PROMPT or prompt.startswith(SYNTHETIC):
         return ""
-    project = Path(payload.get("cwd") or os.getcwd()).name
     text, _ = ctx.build(store, prompt[:600], budget=budget, tool=tool, min_coverage=0.5)
     return text
 
@@ -50,7 +52,7 @@ def _last_turn(path):
                 c = " ".join(p.get("text", "") for p in c if isinstance(p, dict) and p.get("type") == "text")
             if not isinstance(c, str) or not c.strip():
                 continue
-            if role == "user" and not c.startswith(("<", "Caveat")):
+            if role == "user" and not c.startswith(("<", "Caveat")) and not c.startswith(SYNTHETIC):
                 user, assistant = c, ""
             elif role == "assistant":
                 assistant = c
@@ -77,6 +79,18 @@ def hook_stop(store, payload, tool="claude"):
 
 
 def run_hook(store, tool, event, budget=350):
+    """Never raises and never blocks the agent: on any error it stays silent and logs the error."""
+    try:
+        _run_hook(store, tool, event, budget)
+    except Exception as e:  # noqa: BLE001 - a memory hook must not break the user's turn
+        try:
+            with open(store.home / "hook-errors.log", "a") as f:
+                f.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} {tool} {event}: {e!r}\n")
+        except OSError:
+            pass
+
+
+def _run_hook(store, tool, event, budget):
     payload = _read_stdin()
     if event == "prompt":
         out = hook_prompt(store, payload, tool, budget)
@@ -97,7 +111,10 @@ def install_claude(path=None, exe=None, remove=False):
     """Add (or remove) Recall hooks in a Claude Code settings.json. Keeps a .bak, never duplicates."""
     path = Path(path) if path else claude_settings_path()
     exe = exe or shutil.which("recall") or f"{shlex.quote(sys.executable)} -m recall"
-    data = json.loads(path.read_text()) if path.exists() else {}
+    try:
+        data = json.loads(path.read_text()) if path.exists() else {}
+    except ValueError:
+        raise ValueError(f"{path} is not valid JSON; fix it first, nothing was changed")
     if path.exists():
         path.with_suffix(".json.recall-bak").write_text(path.read_text())
     hooks = data.setdefault("hooks", {})
@@ -165,7 +182,10 @@ def tools_file(store):
 
 def load_tools(store):
     p = tools_file(store)
-    return json.loads(p.read_text()) if p.exists() else {}
+    try:
+        return json.loads(p.read_text()) if p.exists() else {}
+    except ValueError:
+        return {}
 
 
 def save_tool(store, name, command):

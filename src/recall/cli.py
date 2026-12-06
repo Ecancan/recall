@@ -5,7 +5,7 @@ import sys
 import time
 
 from . import __version__, context as ctx, tools
-from .store import HOME, Store, est_tokens
+from .store import HOME, Store
 
 
 def _ago(ts):
@@ -41,7 +41,7 @@ def build_parser():
         ("--no-save", {"action": "store_true"}))
     cmd("tools", "list registered tools")
     cmd("hook", "hook entry for agents (reads JSON on stdin)", ("tool", {}), ("event", {"choices": ["prompt", "stop"]}))
-    s = cmd("install", "wire Recall into an agent", ("target", {"choices": ["claude", "codex", "hermes", "opencode", "file"]}),
+    cmd("install", "wire Recall into an agent", ("target", {"choices": ["claude", "codex", "hermes", "opencode", "file"]}),
             ("--file", {}), ("--remove", {"action": "store_true"}))
     cmd("stats", "usage, speed and token savings", ("--json", {"action": "store_true"}))
     cmd("doctor", "check health, find duplicates and stale notes", ("--fix", {"action": "store_true"}))
@@ -103,7 +103,10 @@ def run(a, s):
         cmdline = tools.load_tools(s).get(a.tool)
         if not cmdline:
             print(f"unknown tool {a.tool}; see: recall tools"); return 1
-        print(tools.run_tool(s, cmdline, a.query, a.budget, save=not a.no_save, tool=a.tool))
+        try:
+            print(tools.run_tool(s, cmdline, a.query, a.budget, save=not a.no_save, tool=a.tool))
+        except (RuntimeError, OSError, ValueError) as e:
+            print(f"error: {e}"); return 1
     elif c == "tools":
         for n, v in tools.load_tools(s).items():
             print(f"{n}: {v}")
@@ -127,7 +130,12 @@ def run(a, s):
     elif c == "export":
         data = [dict(r) for r in s.db.execute("SELECT * FROM docs")]
         out = json.dumps(data, ensure_ascii=False, indent=1)
-        (open(a.out, "w").write(out) if a.out else print(out))
+        if a.out:
+            with open(a.out, "w") as f:
+                f.write(out)
+            print(f"exported {len(data)} -> {a.out}")
+        else:
+            print(out)
     elif c == "serve":
         from .web import serve
         serve(s.home, a.port)
@@ -138,7 +146,10 @@ def install(a):
     from pathlib import Path
     t = a.target
     if t == "claude":
-        p = tools.install_claude(remove=a.remove)
+        try:
+            p = tools.install_claude(a.file, remove=a.remove)
+        except ValueError as e:
+            print(f"error: {e}"); return 1
         print(f"{'removed from' if a.remove else 'hooks added to'} {p}")
     else:
         files = {"codex": "~/.codex/AGENTS.md", "hermes": "~/.hermes/AGENTS.md",
@@ -173,6 +184,8 @@ def doctor(s, fix):
     if empty:
         probs += 1
         print(f"warn {empty} memories without chunks")
+    if fix:
+        print(f"pruned {s.prune()} old log rows")
     print("clean" if not probs else f"{probs} issue(s)" + ("" if fix else "  (run: recall doctor --fix)"))
     return 0
 
