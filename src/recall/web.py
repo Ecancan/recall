@@ -9,7 +9,7 @@ from .store import Store
 PAGE = """<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">
 <title>Recall</title><style>
 body{font:15px/1.5 system-ui;max-width:760px;margin:2rem auto;padding:0 1rem;color:#1c1c1e}
-input{width:100%;padding:.7rem;font-size:1rem;border:1px solid #ccc;border-radius:8px}
+input{width:100%%;padding:.7rem;font-size:1rem;border:1px solid #ccc;border-radius:8px}
 .h{padding:.6rem 0;border-bottom:1px solid #eee}.m{color:#888;font-size:.8rem}.s{color:#555}
 pre{background:#f5f5f7;padding:.8rem;border-radius:8px;white-space:pre-wrap}
 @media(prefers-color-scheme:dark){body{background:#111;color:#eee}input,pre{background:#1c1c1e;color:#eee;border-color:#333}.h{border-color:#222}}

@@ -41,12 +41,13 @@ def build_parser():
         ("--no-save", {"action": "store_true"}))
     cmd("tools", "list registered tools")
     cmd("hook", "hook entry for agents (reads JSON on stdin)", ("tool", {}), ("event", {"choices": ["prompt", "stop"]}))
-    cmd("install", "wire Recall into an agent", ("target", {"choices": ["claude", "codex", "hermes", "opencode", "file"]}),
-            ("--file", {}), ("--remove", {"action": "store_true"}))
+    cmd("install", "wire Recall into an agent (hook/snippet + MCP server)", ("target", {"choices": ["claude", "codex", "hermes", "opencode", "all", "service"]}),
+            ("--remove", {"action": "store_true"}), ("--no-service", {"action": "store_true", "help": "with 'all': skip the web UI autostart service"}))
     cmd("stats", "usage, speed and token savings", ("--json", {"action": "store_true"}))
     cmd("doctor", "check health, find duplicates and stale notes", ("--fix", {"action": "store_true"}))
     cmd("export", "dump all memories as JSON", ("--out", {}))
     cmd("serve", "tiny local web UI", ("--port", {"type": int, "default": 8765}))
+    cmd("mcp", "run as MCP server (stdio, JSON-RPC 2.0)")
     return p
 
 
@@ -113,6 +114,8 @@ def run(a, s):
     elif c == "hook":
         tools.run_hook(s, a.tool, a.event)
     elif c == "install":
+        if a.target == "service":
+            return install_service_only(a)
         return install(a)
     elif c == "stats":
         st = s.stats()
@@ -139,25 +142,55 @@ def run(a, s):
     elif c == "serve":
         from .web import serve
         serve(s.home, a.port)
+    elif c == "mcp":
+        from .mcp import serve_mcp
+        serve_mcp(s.home)
     return 0
 
 
 def install(a):
     from pathlib import Path
     t = a.target
+    if t == "all":
+        for name in ("claude", "codex", "hermes", "opencode"):
+            install_one(name, a.remove)
+        if not a.no_service:
+            ok, msg = tools.install_service(remove=a.remove)
+            print(f"web ui service: {msg}")
+        print("all targets done")
+        return 0
+    return install_one(t, a.remove)
+
+
+def install_service_only(a):
+    ok, msg = tools.install_service(remove=a.remove)
+    print(msg)
+    return 0 if ok else 1
+
+
+def install_one(t, remove=False):
     if t == "claude":
         try:
-            p = tools.install_claude(a.file, remove=a.remove)
+            p = tools.install_claude(remove=remove)
         except ValueError as e:
             print(f"error: {e}"); return 1
-        print(f"{'removed from' if a.remove else 'hooks added to'} {p}")
+        print(f"{'removed from' if remove else 'hooks added to'} {p}")
+        if not remove:
+            mp = tools.install_mcp_claude()
+            print(f"mcp server registered in {mp} (also mirrored to ~/.claude/settings.json)")
+        return 0
+    files = {"codex": "~/.codex/AGENTS.md", "hermes": "~/.hermes/AGENTS.md",
+             "opencode": "~/.config/opencode/AGENTS.md"}
+    p, changed = tools.install_snippet(files[t], remove)
+    print(f"{p}: {'updated' if changed else 'already up to date'}")
+    if not remove:
+        fn = {"codex": tools.install_mcp_codex, "hermes": tools.install_mcp_hermes,
+              "opencode": tools.install_mcp_opencode}[t]
+        print(f"mcp server registered in {fn()}")
     else:
-        files = {"codex": "~/.codex/AGENTS.md", "hermes": "~/.hermes/AGENTS.md",
-                 "opencode": "~/.config/opencode/AGENTS.md", "file": a.file}
-        if not files[t]:
-            print("--file required"); return 1
-        p, changed = tools.install_snippet(files[t], a.remove)
-        print(f"{p}: {'updated' if changed else 'already up to date'}")
+        fn = {"codex": tools.install_mcp_codex, "hermes": tools.install_mcp_hermes,
+              "opencode": tools.install_mcp_opencode}[t]
+        print(f"mcp server removed from {fn(remove=True)}")
     return 0
 
 
