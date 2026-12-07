@@ -127,6 +127,19 @@ class MCPServer:
                 "description": "Usage stats: memory count, token savings, search performance.",
                 "inputSchema": {"type": "object", "properties": {}},
             },
+            {
+                "name": "recall_clean",
+                "description": "Clean saved-but-never-used memories (dry-run by default; execute=True to delete). File/vault docs and superseded history are never deleted.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "days": {"type": "integer", "description": "Only clean docs older than this many days", "default": 90},
+                        "execute": {"type": "boolean", "description": "Actually delete (default false = dry-run list only)", "default": False},
+                        "min_uses": {"type": "integer", "description": "Also clean docs used at most this many times", "default": 0},
+                        "kind": {"type": "string", "description": "Limit to one kind, e.g. turn"},
+                    },
+                },
+            },
         ]
 
     def _call(self, name, args):
@@ -160,6 +173,14 @@ class MCPServer:
             return self._text(json.dumps(r, ensure_ascii=False))
         if name == "recall_stats":
             return self._text(json.dumps(s.stats(), ensure_ascii=False, indent=2))
+        if name == "recall_clean":
+            kinds = [args["kind"]] if args.get("kind") else None
+            r = s.clean(days=int(args.get("days", 90)),
+                        never_used=int(args.get("min_uses", 0)) == 0 and not ("min_uses" in args and int(args["min_uses"]) > 0),
+                        min_uses=int(args.get("min_uses", 0)),
+                        kinds=kinds,
+                        execute=bool(args.get("execute", False)))
+            return self._text(json.dumps(r, ensure_ascii=False, indent=2))
         return {"content": [{"type": "text", "text": f"unknown tool: {name}"}], "isError": True}
 
     @staticmethod

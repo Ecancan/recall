@@ -141,6 +141,8 @@ If the harness exposes MCP tools, prefer `recall_context` / `recall_search` / `r
 When to save proactively (do not wait to be asked): save a decision or its rationale, an artifact/link (Excel, Figma, doc, ticket, PR, file path) with the bare URL/path, a repeated error with its exact text, concrete IDs/ports/hostnames, and user preferences — each as ONE self-contained memory (specific names, no pronouns, absolute date, exact strings, outcome not request; never secrets — say where a credential lives, not its value). One-line self-check: "Will someone want this in a future session where the details are gone?" If yes, save it and tell the user in one line what you saved. Do not save transient status, raw tool dumps, content you just read from Recall, or secrets.
 When to retrieve: whenever the user's words imply prior work ("before", "last time", "the excel", "that decision"), call `recall_context`/`recall_search` FIRST; try 2-4 keyword variants (synonyms, TR/EN) before concluding not found, and never fabricate a link or decision.
 Full protocol: the `recall` skill (SKILL.md in this repo under skills/recall/, also installed to ~/.hermes/skills/recall/ for Hermes).
+
+Popularity & cleaning: every real retrieval (`get` / delivered `context` hit) increments that memory's `uses` counter; saves never count as uses. Memories with many uses are the important, reused ones — `recall stats` shows top-used and never-used counts. Memories that were saved but never retrieved again are cleaned with `recall clean` (dry-run by default; `--execute` deletes, default: >90 days old AND zero uses; vault `file` docs and superseded history are never deleted). Run it periodically so the store stays valuable, not bloated.
 """
 
 
@@ -186,13 +188,13 @@ def install_skill(remove=False):
 
 def install_snippet(path, remove=False):
     """Append the instruction block to AGENTS.md / CLAUDE.md style files (Codex, Hermes, OpenCode read these).
-    If the block exists but is stale (no proactive-save line), replace it instead of skipping."""
+    If the block exists but is stale (no proactively-save line), replace it instead of skipping."""
     path = Path(path).expanduser()
     text = path.read_text() if path.exists() else ""
     marker = "## Shared memory (Recall)"
     if marker in text:
         if not remove:
-            if "When to save proactively" in text:
+            if "Popularity & cleaning" in text:
                 return path, False
             head, _, _tail = text.partition(marker)
             path.write_text(head.rstrip() + "\n\n" + SNIPPET)

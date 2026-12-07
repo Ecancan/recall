@@ -65,4 +65,5 @@ def build(store, query, budget=350, limit=5, project=None, min_coverage=0.5, too
         return "", []
     text = ("Recall:\n" if header else "") + "\n".join(lines)
     store.log_context(tool, query, shown, est_tokens(text), t0)
+    store._touch([h["id"] for h in shown])
     return text, shown

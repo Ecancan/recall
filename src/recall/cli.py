@@ -16,6 +16,8 @@ def _ago(ts):
 def build_parser():
     p = argparse.ArgumentParser(prog="recall", description="Shared local memory for every AI tool.")
     p.add_argument("--home", default=str(HOME), help="data dir (env RECALL_HOME, default ~/.recall)")
+    # help reformats long descriptions with line breaks; avoid the artifact
+    p.formatter_class = lambda prog: argparse.RawTextHelpFormatter(prog, width=200)
     p.add_argument("-V", "--version", action="version", version=f"recall {__version__}")
     sub = p.add_subparsers(dest="cmd")
 
@@ -45,6 +47,13 @@ def build_parser():
             ("--remove", {"action": "store_true"}), ("--no-service", {"action": "store_true", "help": "with 'all': skip the web UI autostart service"}))
     cmd("stats", "usage, speed and token savings", ("--json", {"action": "store_true"}))
     cmd("doctor", "check health, find duplicates and stale notes", ("--fix", {"action": "store_true"}))
+    cmd("clean", "delete saved-but-never-used memories (dry-run by default)",
+        ("--days", {"type": int, "default": 90, "help": "only clean docs older than this many days"}),
+        ("--never-used", {"action": "store_true", "help": "only docs with zero retrieval uses (default)"}),
+        ("--min-uses", {"type": int, "default": 0, "help": "also clean docs used at most this many times; requires --execute"}),
+        ("--kind", {"action": "append", "help": "limit to a kind (repeatable), e.g. --kind turn"}),
+        ("--execute", {"action": "store_true", "help": "actually delete (without this flag it is a dry-run)"}),
+        ("--json", {"action": "store_true"}))
     cmd("export", "dump all memories as JSON", ("--out", {}))
     cmd("serve", "tiny local web UI", ("--port", {"type": int, "default": 8765}))
     cmd("mcp", "run as MCP server (stdio, JSON-RPC 2.0)")
@@ -128,8 +137,29 @@ def run(a, s):
             print(f"search    {st['searches']} runs, {st['search_cache_hits']} cached, avg {st['search_avg_ms']} ms")
             print(f"tokens    delivered {st['tokens_delivered']} vs {st['tokens_if_full_notes']} if whole notes "
                   f"-> saved {st['tokens_saved']} ({st['saved_percent']}%)")
+            print(f"usage     never used {st['never_used']} · used ≥1 {st['used_once_plus']}")
+            if st.get("top_used"):
+                print("top used  " + ", ".join(
+                    f"{t['title'][:30] or t['id']} ({t['uses']}×)" for t in st["top_used"][:5]))
     elif c == "doctor":
         return doctor(s, a.fix)
+    elif c == "clean":
+        never = a.never_used or a.min_uses == 0
+        r = s.clean(days=a.days, never_used=never, min_uses=a.min_uses,
+                    kinds=a.kind or None, execute=a.execute)
+        if a.json:
+            print(json.dumps(r, ensure_ascii=False, indent=2))
+        else:
+            for row in r["rows"][:20]:
+                print(f"{"del" if a.execute else "would delete"}  {row['kind']:10} uses={row['uses']}  "
+                      f"{(row['title'] or '')[:60]}  {row['id']}")
+            if r["deleted"]:
+                print(f"cleaned {r['deleted']} doc(s) (>{a.days}d old, "
+                      f"{'never used' if never else f'uses<={a.min_uses}'})")
+            elif r["candidates"]:
+                print(f"dry-run: {r['candidates']} candidate(s) — add --execute to delete")
+            else:
+                print("nothing to clean")
     elif c == "export":
         data = [dict(r) for r in s.db.execute("SELECT * FROM docs")]
         out = json.dumps(data, ensure_ascii=False, indent=1)

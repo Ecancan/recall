@@ -111,11 +111,11 @@ When nothing is relevant, Recall returns an empty string — **zero tokens spent
 
 | Module | Responsibility |
 |---|---|
-| `store.py` | SQLite schema (`docs`, `chunks`, FTS5 `fts`, `cache`, `events`, `ledger`), ingestion, search, dedupe/correct/forget |
+| `store.py` | SQLite schema (`docs`, `chunks`, FTS5 `fts`, `cache`, `events`, `ledger`), ingestion, search, dedupe/correct/forget, per-doc `uses` tracking + `clean` for never-used docs |
 | `privacy.py` | Secret redaction patterns, sensitive-path detection, frontmatter parsing (`private` / retired filtering) |
 | `text.py` | Turkish/English normalization & folding, synonym groups, tokenization |
-| `context.py` | Token-budgeted snippet building (`build`, `snippet`) |
-| `cli.py` | Argument parsing & command dispatch (`save`, `search`, `context`, `index`, `hook`, `install`, `stats`, `doctor`, `serve`, ...) |
+| `context.py` | Token-budgeted snippet building (`build`, `snippet`); delivered hits count as uses |
+| `cli.py` | Argument parsing & command dispatch (`save`, `search`, `context`, `index`, `hook`, `install`, `stats`, `doctor`, `clean`, `show`, `recent`, `serve`, ...) |
 | `tools.py` | Registered CLI tools (`add-tool` / `run`): injects context, runs the command, saves the result back |
 | `web.py` | Tiny local web UI served by `recall serve` |
 
@@ -137,6 +137,8 @@ erDiagram
         float mtime
         float created
         float updated
+        int uses "retrieval count (get/context delivery)"
+        float last_used "last retrieval time"
         string text "full cleaned text"
     }
     chunks {
@@ -167,19 +169,21 @@ erDiagram
     }
 ```
 
-- `docs` — one row per memory (note or saved fact). Corrections don't delete: `correct` creates a new doc with `replaces` pointing at the old one and marks the old `superseded`.
+- `docs` — one row per memory (note or saved fact). Corrections don't delete: `correct` creates a new doc with `replaces` pointing at the old one and marks the old `superseded`. Each doc also carries `uses` / `last_used` retrieval counters (incremented on `get` and on context delivery, never on save) that power popularity ranking and `recall clean`.
 - `chunks` + virtual table `fts` (FTS5, `tokenize='unicode61 remove_diacritics 0'`) — BM25 search runs entirely in SQLite.
 - `cache` — results cached per write-generation; any write bumps the generation and invalidates stale entries.
-- `events` — every context delivery is logged (tokens delivered vs. whole-note tokens) → powers `recall stats`.
-- `ledger` — idempotency keys for hook/tool runs.
+| `events` | Every context delivery logged (tokens delivered vs. whole-note tokens) → powers `recall stats`. Delivered hits also increment each doc's `uses` counter. |
+| `ledger` | Idempotency keys for hook/tool runs. |
 
 ## Features
 - SQLite FTS5 BM25 across any language, accent‑insensitive for Turkish & English
 - **Token‑budgeted retrieval**: only the sentences that answer, not whole notes – cuts tokens 92‑95%
 - Hidden‑content filter for private notes, SSH keys, API tokens, passwords (never stored)
 - Shared cache across all tools (cache per write‑generation), searches <50ms after warm
-- Dedupe, replace, history kept (no deletions, only supersede)
-- CLI: `recall save`, `recall context`, `recall search`, `recall stats`, `recall doctor`
+- Dedupe, replace, history kept (no deletions, only supersede) — except `recall clean` (below)
+- **Popularity tracking**: `uses` counter per doc (incremented on `get` / delivered context hits, never on save); frequently retrieved memories are the important ones — they get a small ranking boost and appear in `recall stats` top-used
+- **`recall clean`**: deletes memories that were saved but never (or rarely) retrieved again (dry-run by default; `--execute` deletes; default: >90 days old AND zero uses; vault `file` docs and superseded history are never deleted)
+- CLI: `recall save`, `recall context`, `recall search`, `recall stats`, `recall doctor`, `recall clean`, `recall show`, `recall recent`
 - Ready hooks for Claude Code, Codex, Hermes, OpenCode (`recall install claude` etc.)
 - Register any CLI as a tool: `recall add‑tool` / `recall run`
 - Tiny web UI (`recall serve`)
@@ -215,6 +219,10 @@ recall search "wifi sifresi" -n 3
 
 # 5. Monitor performance and token savings
 recall stats
+
+# 6. Periodically remove saved-but-never-used memories (dry-run first, then --execute)
+recall clean --days 90
+recall clean --days 90 --execute
 ```
 
 ## Hook integration
@@ -246,6 +254,7 @@ store = Store()
 id, state = store.add("The coffee machine is in the kitchen.")
 hits = store.search("coffee", limit=3)
 text, matches = build_context(store, "coffee machine location", budget=200)
+result = store.clean(days=90, execute=False)   # dry-run: saved-but-never-used, older than 90d
 store.close()
 ```
 
@@ -287,7 +296,7 @@ Missing pieces from Avenox that Recall **doesn’t yet have**:
 - GitHub release/update workflow (trivial later)
 
 ## Tests
-All 15 unit tests pass:
+All 18 unit tests pass:
 ```bash
 python3 tests/test_recall.py
 ```
