@@ -1,27 +1,43 @@
 ---
 name: recall
-description: Use when working with the Recall local memory (MCP tools recall_* or the recall CLI) — when to search before answering, when to proactively save durable facts from a session (decisions, artifact links, errors, IDs, preferences), and how to format a saved memory so vague future questions ("the Excel we shared before") still find it.
+description: "Recall memory discipline: search before answering; save task specs at task start, change records after code/config edits, and Q&A answers for reuse."
 ---
 
 # Recall — remember & retrieve correctly
 
-Recall is a local SQLite + FTS5 memory bank. `file` docs come from indexed vaults/directories (Obsidian etc.); `note`, `decision`, `error`, `config` and `preference` docs are what agents save during sessions. **Saved text is the index**: search matches the words you wrote, not what you meant. A memory is only useful if a future, differently-worded query still finds it.
+Recall is a local SQLite + FTS5 memory bank. `file` docs come from indexed vaults/directories (Obsidian etc.); session saves are what agents write during work. **Saved text is the index**: search matches the words you wrote, not what you meant. A memory is only useful if a future, differently-worded query still finds it.
 
-Tools (MCP): `recall_search`, `recall_context`, `recall_get`, `recall_recent`, `recall_save`, `recall_index`, `recall_stats`. CLI equivalents: `recall search/context/get/recent/save/index/stats`.
+Beyond facts, Recall is the **session log**: every substantive task started, code/config change made, and question answered should land here as a structured record (`task` / `change` / `qa`), so the next session can reconstruct *why* something exists and *what changed* — not just facts. The older kinds (`note`, `decision`, `error`, `config`, `preference`) still apply; `turn` is auto-saved by tools and is not a substitute for curated records.
+
+Tools (MCP): `recall_search`, `recall_context`, `recall_get`, `recall_recent`, `recall_save`, `recall_index`, `recall_stats`. CLI equivalents: `recall search/context/get/recent/save/index/stats`. `kind` is a free-text label — use the exact spellings in this skill (`task`, `change`, `qa`, `note`, `decision`, `error`, `config`, `preference`); retrieval filters by exact kind string. Recommended save form: `recall save --kind <kind> --project <project> --title "<title>" "<text>"` (MCP `recall_save`: same `kind`/`project`/`title` fields).
 
 ## Two-gate rule: before you answer, before you save
 
-**Before answering about prior work** — if the user's phrasing suggests something already happened ("before", "last time", "the excel", "that decision", "we did this before", a project/task name from an earlier session), call `recall_context` or `recall_search FIRST`, before relying on memory or asking the user. Empty result is a valid answer ("nothing found"), not a reason to skip. Vague queries are normal: translate the description into likely nouns (project name, tool, artifact type) and search with 2-4 keyword variants; widen with `recall_get` when a hit looks right but the decisive detail is deeper in the note.
+**Before answering** — for anything about prior work ("before", "last time", "the excel", "that decision", "we did this before", a project/task name) **and for any substantive question that may have been answered before**, call `recall_context` or `recall_search` FIRST, before relying on memory or asking the user. Empty result is a valid answer ("nothing found"), not a reason to skip. Vague queries are normal: translate the description into likely nouns (project name, tool, artifact type) and search with 2-4 keyword variants; widen with `recall_get` when a hit looks right but the decisive detail is deeper in the note. **Cache rule:** if a `qa`/`task`/`change` hit answers the question and is still valid, answer from it (state its date) instead of re-researching; if the topic is freshness-prone (prices, versions, live state, "current…"), verify against the present, and if the answer changed, save an updated record that supersedes the old one.
 
 **When a generalizable fact lands** — save it proactively (see triggers below); do not wait to be asked. One-line self-check before saving: *"Will I, or someone else, plausibly want this in a future session where the details are gone?"* If yes, save. If no, skip.
 
-**Before saving, search first (novelty gate — mem0 memory-triage):** `recall_search` the same entity/project. If already known and unchanged → skip. If materially changed → save a new self-contained fact noting it supersedes the old value. Only a cosmetic rephrasing → skip. This is what prevents the store filling with 50-60% junk copies (measured in audits of default extraction).
+**Before saving, search first (novelty gate — mem0 memory-triage):** `recall_search` the same entity/project. If already known and unchanged → skip. If materially changed → save a new self-contained fact noting it supersedes the old value. Only a cosmetic rephrasing → skip. This is what prevents the store filling with 50-60% junk copies (measured in audits of default extraction). Identical text returns `dup` instead of double-storing.
 
 Both directions: report what happened in one line ("Saved to Recall: …" / "Found in Recall: …"), never dump the whole memory text back.
 
+## Session lifecycle logging (mandatory)
+
+Three record types form the spine of every substantive session. Save each **near the moment it happens**, not only at session end — details blur fast, and a change record written an hour later is fiction-grade.
+
+**1. Task record — at task start (`kind="task"`).** As soon as a new task's goal and requirements are clear (usually within the first turns), before or alongside starting implementation. Content: goal in the user's own words, requirements, constraints, affected systems/parts, and what "done" looks like. If the spec changes materially mid-task, save an updated spec noting it supersedes the previous one — do not silently edit history.
+
+**2. Change record — immediately after each change (`kind="change"`).** Every code change, config change, or other critical modification gets a record right after it is made (and ideally verified): which request it came from (quote/link the task), which files/modules/sections were affected, what actually changed (1-3 lines), how it was verified (test/command + result, or "not run"), commit/branch if any, date, project. Config edits count — env files, service definitions, automations, settings. Never include secret *values* in a change record: say "rotated the key in ~/.config/…" without the key.
+
+**3. Q&A record — after answering (`kind="qa"`).** Every substantive answered question gets a record: the question (user's wording or a faithful normalization), the answer (concise, self-contained), as-of date, sources/links, and likely future query words in Turkish + English. This is the cache: when the user (or another agent) asks again, retrieval hits this record instead of redoing the research.
+
+Task spec, change records, and Q&A answers are three distinct artifacts → three saves, sharing `--project` and a recognizable title prefix (`task:` / `change:` / `qa:`) so they are findable together. Within each record, keep everything in one text (one entity per memory — see below).
+
+Turn-end self-check for every substantive turn: *started a task? changed code/config? answered a question?* — if yes and not yet recorded, save now.
+
 ## When to save (triggers)
 
-Save when the session produces something that should outlive it:
+The three lifecycle records above, plus when the session produces something that should outlive it:
 
 - **Decisions** — a choice between alternatives was made, and why (and what was rejected). `kind="decision"`.
 - **Artifacts & links** — Excel/Sheet, Figma, doc, ticket, PR, URL, file path the user shared or you produced. Put the **bare URL/path** in the text; the future query is often "the Excel link". `kind="note"` (or `decision` if it also records a choice).
@@ -32,23 +48,41 @@ Save when the session produces something that should outlive it:
 
 ## When NOT to save
 
-- Secrets, keys, tokens, passwords (privacy redaction catches patterns, but do not rely on it — never paste credentials).
-- Transient status: "deploy is running", "file created at 14:32", one-off progress updates.
+- Secrets, keys, tokens, passwords (privacy redaction catches patterns, but do not rely on it — never paste credentials), even inside `task`/`change`/`qa` records.
+- Transient status: "deploy is running", "file created at 14:32", one-off progress updates. (A *completed* change is not transient — that is a `change` record.)
 - Content you just retrieved from Recall itself (avoid copy-loops).
-- Raw tool output / log dumps — extract the durable sentence, not the dump.
-- Anything already in the indexed vault that is already searchable — do not duplicate `file` content as a `note`. (The vault is the source of truth for documents; notes are for session-only facts that never entered a document.)
+- Raw tool output / log dumps — extract the durable sentence, not the dump. Q&A records get the distilled answer, not the transcript.
+- Anything already in the indexed vault that is already searchable — do not duplicate `file` content as a `note`. (The vault is the source of truth for documents; notes are for session-only facts that never entered a document. A `task`/`change`/`qa` record about work is session knowledge, not vault duplication, even when it references a vault file.)
 
 ## How to write a memory so the future finds it
 
 Each save must **stand alone** without the conversation around it:
 
 - **Specific names, no pronouns.** "the excel" → name the sheet, the project, the link. "Decided to use X over Y for the Salon TV pairing, because …" not "We decided Y."
-- **Absolute dates.** "As of 2026-12-06, …" — never "today", "yesterday", "recently".
+- **Absolute dates.** "As of 2026-12-06, …" — never "today", "yesterday", "recently". Mandatory in `qa` records (freshness) and `change` records (timeline).
 - **Exact strings for errors and IDs.** Copy the error text verbatim; include ticket numbers, URLs, file paths, command names.
 - **The words a future query would use.** Search is Turkish-aware stemmed FTS; include likely synonyms/abbreviations a user would type later ("excel / sheet / tablo / spreadsheet", "figma / tasarım"). A topic label ("Plant collection") is unfindable; a searchable sentence ("Shared the Salon TV Excel (https://…) on 2026-12-06 for the B65LA config") is findable.
-- **Outcomes over intent.** Store what *was* decided/done, not what was requested.
-- **One entity per memory.** Do not split one decision/work item across several saves; combine related facts about the same thing into one note. (Store dedups identical text, and `recall_save` returns `dup` if the same text exists.)
+- **Outcomes over intent.** Store what *was* decided/done, not what was requested — except `task` records, whose whole point is the request/spec.
+- **One entity per memory.** Do not split one decision/work item across several saves of the same kind; combine related facts about the same thing into one note. (Store dedups identical text, and `recall_save` returns `dup` if the same text exists.) The `task`→`change`→`qa` trio is three artifacts, not one split three ways.
 - **Keep the user's own wording** when it carries the searchable term; paraphrase around it, don't steamroller it.
+- **Consistent `--project` naming** (repo/service name, e.g. `recall`, `salon-tv`) and title prefixes (`task:` / `change:` / `qa:`) make `recall_recent` scans and kind-filtered searches work.
+
+Templates (fill every slot; drop a slot only if genuinely not applicable):
+
+```
+recall save --kind task --project <proj> --title "task: <short topic>" \
+"Task spec (as of YYYY-MM-DD). Goal: <one line, user's words>. Requirements: <...>. Constraints: <...>. Affected parts: <systems/files/repos>. Done when: <acceptance criteria>. Keywords: <TR/EN synonyms>."
+```
+
+```
+recall save --kind change --project <proj> --title "change: <short topic>" \
+"Change record (YYYY-MM-DD). Request: <user ask this came from>. Files/modules changed: <paths>. What changed: <1-3 lines>. Verification: <command + result, or 'not run'>. Commit/branch: <hash or branch, or 'none'>. Keywords: <...>"
+```
+
+```
+recall save --kind qa --project <proj> --title "qa: <short question>" \
+"Q: <question as asked or faithfully normalized>. A (as of YYYY-MM-DD): <concise self-contained answer>. Sources: <urls>. Keywords: <TR/EN synonyms>."
+```
 
 Example save (artifact link, the user's case):
 
@@ -68,18 +102,19 @@ text: "As of 2026-12-06, decided the launchd/systemd unit calls python -m recall
 
 ## Retrieval playbook for vague questions
 
-"Give me the Excel we shared before / summarize what we did and which decisions we made" — the user often has no task number. 
+"Give me the Excel we shared before / summarize what we did and which decisions we made / why did we change X?" — the user often has no task number.
 
-1. `recall_context(query)` with the descriptive nouns from the request (artifact type + project/topic words). 
+1. `recall_context(query)` with the descriptive nouns from the request (artifact type + project/topic words).
 2. If empty or thin: `recall_search` with variant terms (synonyms, Turkish/English, abbreviations), then `recall_get` on the best hit for the full text.
-3. If still nothing: try `recall_recent` (recent saves, newest first) and check the relevant `kind` (`decision`/`error`/`config` are usually session saves; `file` hits are vault docs).
-4. Answer from what was found, citing the doc id/title; if nothing matches, say so plainly and offer to save the missing piece now. **Never fabricate a link or decision.**
+3. Kind-targeted passes when the question implies one: "what was the task/spec?" → `task`; "what changed / why did we change it?" → `change` + `decision`; "what was the answer/price?" → `qa`. Use the tool's kind filter if exposed; otherwise include the kind word (`task`/`change`/`qa`) and topic words in the query — title prefixes tokenize to those words.
+4. If still nothing: try `recall_recent` (recent saves, newest first) and check the relevant `kind` (`decision`/`error`/`config` are usually session saves; `file` hits are vault docs).
+5. Answer from what was found, citing the doc id/title (and its date for `qa`); if nothing matches, say so plainly and offer to save the missing piece now. **Never fabricate a link, decision, or past change.**
 
 Remember `recall_context` returns only matching sentences under a token budget — good for "what was decided?", weak for "show me the whole note". Use `recall_get` when completeness matters.
 
 ## Corrections & history
 
-If facts change, save the new value as a new memory; Recall keeps the old one as history (do not edit in place via save without a new text — identical text returns `dup`, changed text on the same id supersedes). When a stored fact is wrong, prefer a fresh save stating the correction ("Corrected: …, supersedes earlier note") over silently overwriting.
+If facts change, save the new value as a new memory; Recall keeps the old one as history (do not edit in place via save without a new text — identical text returns `dup`, changed text on the same id supersedes). When a stored fact is wrong, prefer a fresh save stating the correction ("Corrected: …, supersedes earlier note") over silently overwriting. The same applies to `task` specs (scope changed), `change` records (a follow-up fix alters the picture), and `qa` records (answer changed — new as-of date, old one kept as history).
 
 ## Setup (if Recall is not wired yet)
 
@@ -89,11 +124,22 @@ If facts change, save the new value as a new memory; Recall keeps the old one as
 
 ## Session-end sweep
 
-Before closing a substantive session, run `recall_recent` and distill anything durable you missed into `recall_save` (decisions, artifact links, errors, preferences), then `recall_stats` to audit that the store isn't bloating. This mirrors Basic Memory's `memory-reflect` maintenance skill and Letta's sleep-time consolidation: curation is a deliberate pass, not an automatic spill from the live turn stream. Curated saves (`recall_save`) and the raw indexed corpus (`recall_index`) stay separate systems — `recall_index` ingests files; it does not replace curated saves.
+Before closing a substantive session, run `recall_recent` and distill anything durable you missed into `recall_save`, then `recall_stats` to audit that the store isn't bloating. The sweep has a checklist, not just a vibe:
+
+1. Every new task started this session has a `task` record (goal, requirements, constraints, affected parts).
+2. Every code/config/critical change made this session has a `change` record (request source, files affected, what changed, verification).
+3. Every substantive question answered this session has a `qa` record (question, answer, as-of date, sources).
+4. Decisions, artifact links, errors, preferences from the session are saved (existing triggers).
+5. No record contains a secret value; no duplicates slipped past the novelty gate.
+
+Fill any gap now, while the detail still exists. This mirrors Basic Memory's `memory-reflect` maintenance skill and Letta's sleep-time consolidation: curation is a deliberate pass, not an automatic spill from the live turn stream. Curated saves (`recall_save`) and the raw indexed corpus (`recall_index`) stay separate systems — `recall_index` ingests files; it does not replace curated saves.
 
 ## Anti-patterns
 
-- Saving everything ("helpful" noise buries the signal; the saved-tokens metric exists to keep delivered context lean).
+- Saving everything ("helpful" noise buries the signal; the saved-tokens metric exists to keep delivered context lean). The lifecycle records are the exception that proves the rule: task/change/qa are structured and bounded, not per-message spill.
 - Saving only when asked — by then the session detail is gone; that is the exact failure this skill exists to prevent.
+- Logging changes only at session end (or never) — a `change` record reconstructed from memory an hour later gets files, scope, and verification wrong. Record at the moment of the change.
+- `qa` records as transcript dumps, and `task` records as conversation restatements — spec = goal + requirements + constraints + affected parts + done criteria; answer = distilled conclusion. Keep both findable and short.
 - Retrieving with the user's exact vague words only once, getting nothing, and concluding "not found" without trying variants.
 - Injecting memory every turn without a query — retrieval is on-demand (context/search when the question implies prior work), not a per-message dump.
+- Re-researching a question that already has a fresh `qa` record — cache first; verify only when freshness-prone or contradicted.
