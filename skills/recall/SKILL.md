@@ -9,7 +9,7 @@ Recall is a local SQLite + FTS5 memory bank. `file` docs come from indexed vault
 
 Beyond facts, Recall is the **session log**: every substantive task started, code/config change made, and question answered should land here as a structured record (`task` / `change` / `qa`), so the next session can reconstruct *why* something exists and *what changed* — not just facts. The older kinds (`note`, `decision`, `error`, `config`, `preference`) still apply; `turn` is auto-saved by tools and is not a substitute for curated records.
 
-Tools (MCP): `recall_search`, `recall_context`, `recall_get`, `recall_recent`, `recall_save`, `recall_index`, `recall_stats`. CLI equivalents: `recall search/context/get/recent/save/index/stats`. `kind` is a free-text label — use the exact spellings in this skill (`task`, `change`, `qa`, `note`, `decision`, `error`, `config`, `preference`); retrieval filters by exact kind string. Recommended save form: `recall save --kind <kind> --project <project> --title "<title>" "<text>"` (MCP `recall_save`: same `kind`/`project`/`title` fields).
+Tools (MCP): `recall_search`, `recall_context`, `recall_get`, `recall_recent`, `recall_save`, `recall_index`, `recall_stats`, `recall_clean`. CLI equivalents: `recall search/context/get/recent/save/index/stats/clean`. `kind` is a free-text label — use the exact spellings in this skill (`task`, `change`, `qa`, `note`, `decision`, `error`, `config`, `preference`); retrieval filters by exact kind string. Recommended save form: `recall save --kind <kind> --project <project> --title "<title>" "<text>"` (MCP `recall_save`: same `kind`/`project`/`title` fields).
 
 ## Two-gate rule: before you answer, before you save
 
@@ -116,6 +116,14 @@ Remember `recall_context` returns only matching sentences under a token budget �
 
 If facts change, save the new value as a new memory; Recall keeps the old one as history (do not edit in place via save without a new text — identical text returns `dup`, changed text on the same id supersedes). When a stored fact is wrong, prefer a fresh save stating the correction ("Corrected: …, supersedes earlier note") over silently overwriting. The same applies to `task` specs (scope changed), `change` records (a follow-up fix alters the picture), and `qa` records (answer changed — new as-of date, old one kept as history).
 
+## Popularity & cleaning (uses counter)
+
+Each memory carries a `uses` counter that measures how often it was **actually retrieved** — incremented on `recall_get` and when a memory's snippets are delivered by `recall_context`/`recall_search` hits, **never on save** (saving is not using). This is the store's value signal: the more a memory is retrieved, the more necessary it is; a memory retrieved zero times is a speculative save that didn't pay off.
+
+- **Check**: `recall stats` shows `usage never used … · used ≥1 …` and the `top used` list. Frequently-used memories get a small ranking boost (popularity is a tiebreaker, not a substitute for match quality).
+- **Clean periodically**: `recall clean` lists saved-but-never-used memories older than `--days` (default 90) — a **dry-run** unless `--execute` is passed. Vault `file` docs and superseded history are **never** deleted; fresh never-used docs are protected by the age gate. Widen with `--min-uses N` (also clean docs used ≤N times) or `--kind <kind>`.
+- **First-run note**: existing stores start at `uses=0` for everything (the counter tracks retrievals from now on) — the first clean run should stay dry-run until counters have had time to accrue; don't execute against a store whose counters just started at zero.
+
 ## Setup (if Recall is not wired yet)
 
 - MCP server: `recall mcp` (stdio). Universal installer: `recall install all` wires hooks/snippets + MCP registration into Claude/Codex/Hermes/OpenCode and installs the web UI autostart service (launchd on macOS, systemd user on Linux, auto-detected). Skip the service with `--no-service`.
@@ -133,6 +141,8 @@ Before closing a substantive session, run `recall_recent` and distill anything d
 5. No record contains a secret value; no duplicates slipped past the novelty gate.
 
 Fill any gap now, while the detail still exists. This mirrors Basic Memory's `memory-reflect` maintenance skill and Letta's sleep-time consolidation: curation is a deliberate pass, not an automatic spill from the live turn stream. Curated saves (`recall_save`) and the raw indexed corpus (`recall_index`) stay separate systems — `recall_index` ingests files; it does not replace curated saves.
+
+**Store hygiene pass (periodic, not every session):** run `recall stats` and look at the usage lines — top-used memories are your proven value; never-used ones past the age threshold are clean candidates. Run `recall clean` (dry-run) to review, then `recall clean --execute` only when the candidate list looks right (and counters have had time to accrue — see the first-run note under Popularity & cleaning). Never execute a clean you haven't reviewed.
 
 ## Anti-patterns
 

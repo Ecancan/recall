@@ -22,7 +22,7 @@ SCHEMA = """
 CREATE TABLE IF NOT EXISTS docs(
   id TEXT PRIMARY KEY, title TEXT, source TEXT, kind TEXT, project TEXT, tags TEXT, lang TEXT,
   status TEXT DEFAULT 'active', replaces TEXT, hash TEXT, tokens INTEGER, mtime REAL, size INTEGER,
-  created REAL, updated REAL, tool TEXT, text TEXT);
+  created REAL, updated REAL, tool TEXT, text TEXT, uses INTEGER DEFAULT 0, last_used REAL);
 CREATE INDEX IF NOT EXISTS docs_hash ON docs(hash);
 CREATE INDEX IF NOT EXISTS docs_proj ON docs(project, updated);
 CREATE TABLE IF NOT EXISTS chunks(id INTEGER PRIMARY KEY, doc TEXT, n INTEGER, head TEXT, text TEXT);
@@ -114,7 +114,17 @@ class Store:
         self.db.execute("PRAGMA journal_mode=WAL")
         self.db.execute("PRAGMA synchronous=NORMAL")
         self.db.executescript(SCHEMA)
+        self._migrate_usage_columns()
+        self.db.commit()
         self._aliases = None
+
+    def _migrate_usage_columns(self):
+        cols = {r[1] for r in self.db.execute("PRAGMA table_info(docs)")}
+        if "uses" not in cols:
+            self.db.execute("ALTER TABLE docs ADD COLUMN uses INTEGER DEFAULT 0")
+        if "last_used" not in cols:
+            self.db.execute("ALTER TABLE docs ADD COLUMN last_used REAL")
+        self.db.execute("CREATE INDEX IF NOT EXISTS docs_uses ON docs(uses, last_used)")
 
     # ------------------------------------------------------------------ meta / generation
     def _gen(self):
@@ -151,8 +161,8 @@ class Store:
         if old:
             self._drop_chunks(id)
         self.db.execute(
-            "INSERT INTO docs(id,title,source,kind,project,tags,lang,status,hash,tokens,mtime,size,created,updated,tool,text)"
-            " VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET title=excluded.title,"
+            "INSERT INTO docs(id,title,source,kind,project,tags,lang,status,hash,tokens,mtime,size,created,updated,tool,text,uses,last_used)"
+            " VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?, ?,0,NULL) ON CONFLICT(id) DO UPDATE SET title=excluded.title,"
             "source=excluded.source,kind=excluded.kind,project=excluded.project,tags=excluded.tags,lang=excluded.lang,"
             "status=excluded.status,hash=excluded.hash,tokens=excluded.tokens,mtime=excluded.mtime,size=excluded.size,"
             "updated=excluded.updated,tool=excluded.tool,text=excluded.text",
@@ -300,7 +310,7 @@ class Store:
         else:
             match = " OR ".join(f'"{v}"' for g in gs for v in g)
         sql = ("SELECT c.id cid, c.doc, c.head, c.text, f.body, bm25(fts, 4.0, 1.0) s, "
-               "d.title, d.source, d.kind, d.project, d.updated, d.tokens, d.tool "
+               "d.title, d.source, d.kind, d.project, d.updated, d.tokens, d.tool, d.uses "
                "FROM fts f JOIN chunks c ON c.id=f.rowid JOIN docs d ON d.id=c.doc "
                "WHERE fts MATCH ? AND d.status='active'")
         args: list = [match]
@@ -353,12 +363,14 @@ class Store:
                 continue
             fresh = 1.0 + 0.15 / (1.0 + (now - r["updated"]) / 2592000.0)     # <=15% boost for recent notes
             weight = 0.85 if r["kind"] == "turn" else 1.0                      # curated notes beat auto-saved turns
-            score = -r["s"] * (0.4 + 0.6 * cov) * fresh * weight
+            uses = r["uses"] or 0
+            popularity = 1.0 + 0.10 * (uses / (uses + 3.0))                    # <=10% boost for repeatedly retrieved notes
+            score = -r["s"] * (0.4 + 0.6 * cov) * fresh * weight * popularity
             cur = best.get(r["doc"])
             if cur is None or score > cur["score"]:
                 best[r["doc"]] = dict(id=r["doc"], score=round(score, 4), coverage=round(cov, 2), title=r["title"],
                                       head=r["head"], text=r["text"], source=r["source"], kind=r["kind"],
-                                      project=r["project"], tool=r["tool"], doc_tokens=r["tokens"],
+                                      project=r["project"], tool=r["tool"], doc_tokens=r["tokens"], uses=uses,
                                       _sig=set(r["body"].split()))
         hits = sorted(best.values(), key=lambda h: -h["score"])
         out = []
@@ -375,11 +387,28 @@ class Store:
         return out
 
     # ------------------------------------------------------------------ misc
-    def get(self, id):
-        r = self.db.execute("SELECT * FROM docs WHERE id=?", (id,)).fetchone()
-        return dict(r) if r else None
+    def _touch(self, ids):
+        """Record real retrieval use: uses+=1 and last_used=now for each delivered doc."""
+        ids = list(dict.fromkeys(ids))
+        if not ids:
+            return
+        now = time.time()
+        self.db.executemany("UPDATE docs SET uses=COALESCE(uses,0)+1, last_used=? WHERE id=?",
+                            [(now, i) for i in ids])
+        self.db.commit()
 
-    def recent(self, project=None, limit=5, kinds=None):
+    def get(self, id, count_use=True):
+        r = self.db.execute("SELECT * FROM docs WHERE id=?", (id,)).fetchone()
+        if not r:
+            return None
+        d = dict(r)
+        if count_use:
+            self._touch([id])
+            d["uses"] = (d.get("uses") or 0) + 1
+            d["last_used"] = time.time()
+        return d
+
+    def recent(self, project=None, limit=5, kinds=None, min_uses=None):
         sql, args = "SELECT * FROM docs WHERE status='active'", []  # type: (str, list)
         if project:
             sql += " AND project=?"
@@ -387,6 +416,9 @@ class Store:
         if kinds:
             sql += " AND kind IN (%s)" % ",".join("?" * len(kinds))
             args += list(kinds)
+        if min_uses is not None:
+            sql += " AND COALESCE(uses,0)>=?"
+            args.append(min_uses)
         sql += " ORDER BY updated DESC LIMIT ?"
         args.append(limit)
         return [dict(r) for r in self.db.execute(sql, args)]
@@ -415,6 +447,9 @@ class Store:
         n, out, full, cached, avg_ms = ev
         se = self.db.execute("SELECT COUNT(*), COALESCE(SUM(cached),0), COALESCE(AVG(ms),0) FROM events "
                              "WHERE kind='search'").fetchone()
+        top = [dict(r) for r in self.db.execute(
+            "SELECT id, title, kind, project, COALESCE(uses,0) AS uses, last_used FROM docs "
+            "WHERE status='active' ORDER BY COALESCE(uses,0) DESC, updated DESC LIMIT 5")]
         return {
             "docs": q("SELECT COUNT(*) FROM docs WHERE status='active'"),
             "retired": q("SELECT COUNT(*) FROM docs WHERE status!='active'"),
@@ -426,6 +461,9 @@ class Store:
             "tokens_saved": max(0, full - out),
             "saved_percent": round((full - out) / full * 100, 1) if full else 0.0,
             "db_mb": round(os.path.getsize(self.home / "recall.db") / 1e6, 2),
+            "never_used": q("SELECT COUNT(*) FROM docs WHERE status='active' AND COALESCE(uses,0)=0"),
+            "used_once_plus": q("SELECT COUNT(*) FROM docs WHERE status='active' AND COALESCE(uses,0)>=1"),
+            "top_used": top,
         }
 
     def prune(self, days=90):
@@ -438,6 +476,41 @@ class Store:
         self.db.commit()
         self.db.execute("VACUUM")
         return n
+
+    def clean_candidates(self, days=90, never_used=True, min_uses=0, kinds=None):
+        """Docs eligible for clean: never (or rarely) retrieved and older than `days`.
+
+        Safety: vault `file` docs and superseded history are never eligible.
+        """
+        cut = time.time() - days * 86400
+        sql = ("SELECT id, title, kind, project, COALESCE(uses,0) AS uses, created, updated, last_used "
+               "FROM docs WHERE status='active' AND kind!='file' AND COALESCE(created,updated)< ? "
+               "AND COALESCE(uses,0) <= ?")
+        args: list = [cut, min_uses]
+        if kinds:
+            sql += " AND kind IN (%s)" % ",".join("?" * len(kinds))
+            args += list(kinds)
+        if never_used:
+            sql += " AND COALESCE(uses,0)=0"
+        sql += " ORDER BY COALESCE(last_used, updated) ASC, id"
+        return [dict(r) for r in self.db.execute(sql, args)]
+
+    def clean(self, days=90, never_used=True, min_uses=0, kinds=None, execute=False):
+        """Delete saved-but-never-usefully-retrieved docs. Dry-run unless execute=True."""
+        rows = self.clean_candidates(days=days, never_used=never_used, min_uses=min_uses, kinds=kinds)
+        n = 0
+        if execute and rows:
+            for r in rows:
+                self._drop_chunks(r["id"])
+                cur = self.db.execute("DELETE FROM docs WHERE id=?", (r["id"],))
+                n += max(cur.rowcount, 0)
+            if n:
+                self._bump()
+                self.db.execute("INSERT INTO fts(fts) VALUES('optimize')")
+            self.db.commit()
+            if n:
+                self.db.execute("VACUUM")
+        return {"candidates": len(rows), "deleted": n, "rows": rows}
 
     def close(self):
         self.db.close()

@@ -200,6 +200,73 @@ def test_cli(d):
 
 
 @test
+def test_uses_tracking_and_clean(d):
+    s = Store(d / "h")
+    old, _ = s.add("Eski hic kullanilmayan not alphaqx.", title="eski")
+    hot, _ = s.add("Cok kullanilan onemli not betaqw.", title="hot")
+    mid, _ = s.add("Bir kez kullanilan not gammaqw.", title="mid")
+    # backdate so age gates pass
+    s.db.execute("UPDATE docs SET created=?, updated=? WHERE id IN (?,?,?)",
+                 (time.time() - 100 * 86400, time.time() - 100 * 86400, old, hot, mid))
+    s.db.commit()
+    # get counts, save does not
+    s.get(hot); s.get(hot); s.get(hot)
+    ctx.build(s, "betaxw gammaqw", budget=500)          # delivers hot+mid if matched
+    s.get(mid, count_use=False)
+    assert s.get(old, count_use=False)["uses"] == 0
+    assert s.get(hot, count_use=False)["uses"] >= 3
+    assert s.stats()["never_used"] == 1
+    assert s.stats()["top_used"][0]["uses"] >= 3
+    # dry-run reports but deletes nothing
+    r = s.clean(days=90, execute=False)
+    assert r["candidates"] >= 1 and r["deleted"] == 0 and s.get(old, count_use=False) is not None
+    # execute deletes only the never-used old note
+    r = s.clean(days=90, execute=True)
+    assert r["deleted"] == 1 and s.get(old, count_use=False) is None
+    assert s.get(hot, count_use=False) is not None
+    # fresh never-used docs are protected by the age gate
+    fresh, _ = s.add("Taze hic kullanilmayan not deltaqw.", title="fresh")
+    assert all(c["id"] != fresh for c in s.clean_candidates(days=90))
+    # min_uses widens the net (mid used once) when execute=True
+    ids = {c["id"] for c in s.clean_candidates(days=90, never_used=False, min_uses=1)}
+    assert mid in ids and hot not in ids
+
+
+@test
+def test_clean_never_touches_file_docs(d):
+    s = Store(d / "h")
+    s.index_dir(vault(d))
+    s.db.execute("UPDATE docs SET created=?, updated=?", (time.time() - 200 * 86400, time.time() - 200 * 86400))
+    s.db.commit()
+    r = s.clean(days=90, execute=True)
+    assert r["deleted"] == 0
+    assert s.stats()["docs"] == 2
+
+
+@test
+def test_cli_clean(d):
+    h = str(d / "h")
+
+    def run(*a):
+        buf = StringIO()
+        with mock.patch("sys.stdout", buf):
+            rc = main(["--home", h, *a])
+        return rc, buf.getvalue()
+
+    saved = run("save", "CLI temizlik eski not epsqw", "--title", "eski")[1]
+    rid = saved.split()[-1]
+    s = Store(h)
+    s.db.execute("UPDATE docs SET created=?, updated=? WHERE id=?",
+                 (time.time() - 100 * 86400, time.time() - 100 * 86400, rid))
+    s.db.commit(); s.close()
+    out = run("clean", "--days", "90")[1]
+    assert "dry-run" in out and rid in out
+    out = run("clean", "--days", "90", "--execute")[1]
+    assert "cleaned 1" in out
+    assert rid not in run("search", "epsqw")[1]
+
+
+@test
 def test_speed_on_large_corpus(d):
     s = Store(d / "h")
     import random
