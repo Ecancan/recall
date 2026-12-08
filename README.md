@@ -1,8 +1,232 @@
-# Recall: a shared memory for every AI tool (CLI, hooks, web UI)
+# Recall — Personal Knowledge Recall Assistant
 
-## Architecture & Flow
+**Recall** — **Personal knowledge recall assistant with vector search and web UI**.
+A local-first **second brain** for your AI tools: **Claude Code**, **OpenAI Codex**,
+**Hermes**, and **OpenCode** share one memory, in one SQLite database on your machine.
+Search with **FTS5 BM25 + Turkish/English normalization**, inject only the sentences
+that answer the question, and cut prompt tokens **92–95 %** versus pasting whole notes.
 
-Recall is a local, privacy-first memory layer that sits between your knowledge sources (Obsidian vaults, notes, CLI saves) and every AI tool you use. One SQLite database (`~/.recall/recall.db`) holds everything; there are no external dependencies and no network calls.
+> **About line:** Recall — Personal Knowledge Recall Assistant | Second Brain for
+> Claude Code, Codex, Hermes & OpenCode. Local-first memory, FTS5 vector search,
+> Web UI. Privacy-first: SQLite DB, no cloud, no network calls.
+
+Zero external dependencies · stdlib-only Python ≥ 3.12 · no cloud, no network calls
+during search/context delivery · secrets redacted before storage.
+
+**Contents**
+
+- [Overview](#overview)
+- [Why Recall?](#why-recall)
+- [Features](#features)
+- [Installation](#installation)
+- [Quick start](#quick-start)
+- [Hook integration — Claude Code, Hermes, OpenCode, Codex](#hook-integration--claude-code-hermes-opencode-codex)
+- [Commands](#commands)
+- [Python API](#python-api)
+- [Web UI](#web-ui)
+- [Architecture & flow](#architecture--flow)
+- [Data location](#data-location)
+- [Token budgeting](#token-budgeting)
+- [Privacy](#privacy)
+- [Performance](#performance)
+- [Tests](#tests)
+- [Future](#future)
+- [FAQ](#faq)
+
+## Overview
+
+Every AI coding agent forgets between sessions. You re-explain the project, paths,
+decisions, and IDs every time — and the model burns tokens re-reading whole notes.
+
+Recall fixes that with a simple contract:
+
+1. **Index** your Obsidian vault or notes folder (`recall index <path>`).
+2. **Save** durable facts as you work — decisions, artifact links, errors, configs,
+   preferences (`recall save "…"`).
+3. **Retrieve** just the relevant sentences for a prompt
+   (`recall context "…?"`), token-budgeted, typo-tolerant, Turkish-aware.
+4. **Wire it in once** per agent (`recall install claude|hermes|opencode|codex`),
+   and the agent injects context only when a question looks like it's about
+   prior work. When nothing matches, Recall returns an empty string — **zero
+   tokens spent**.
+
+The same store is readable from the CLI, from agent hooks (Claude Code · Hermes ·
+OpenCode · Codex), from the MCP server (`recall mcp`), and from the built-in
+web UI (`recall serve`, default `http://127.0.0.1:8765`).
+
+## Why Recall?
+
+| Need | Without Recall | With Recall |
+|---|---|---|
+| Agent remembers past work | You re-paste notes and links | Token-budgeted snippets, only the answering sentences |
+| Turkish + English queries | Accent mismatch, English-only stemming | TR/EN folding, typo-tolerant expansion |
+| Secrets in notes | Stored verbatim, leak risk | Redacted at ingestion (`[REDACTED:…]`), private paths/frontmatter skipped |
+| Cross-tool memory | Claude/Codex/Hermes/OpenCode each isolated | One SQLite file, shared by every tool |
+| Corrections | Overwrite loses history | `correct` supersedes; old doc kept, `replaces` chain |
+| Cost control | Whole-note context, 5–20× tokens | Best sentences only; **92–95 % fewer tokens** |
+
+## Features
+
+- **FTS5 BM25 search** inside SQLite (`unicode61 remove_diacritics 0`), accent‑
+  insensitive for Turkish & English, typo‑tolerant query expansion.
+- **Token‑budgeted retrieval** — only the sentences that answer, not the whole
+  note (default budget 350 tokens; est. ≈ len/3.6).
+- **Second‑brain ingestion** — Obsidian `.md` vaults and notes folders, chunked at
+  ~90 words (heading-aware), cleaned of `[[wikilinks]]`, tables, checkboxes.
+- **Privacy filter** — secrets (SSH keys, GitHub/AWS tokens, JWTs, `password: …`)
+  redacted in place; folders matching `private|secret|şifre|gizli|…` and
+  frontmatter `private: true` / `gizli: true` never enter the DB; retired
+  notes (`status: superseded|retired|eski|…`) are skipped.
+- **Incremental indexing** — unchanged files (mtime+size+hash) skipped on re-index.
+- **Curated saves** — `recall save`, `--kind` (`note`, `decision`, `error`,
+  `config`, `preference`), dedupe, `correct` (supersede, history kept), `forget`.
+- **Usage tracking & cleanup** — per-memory `uses` counter; `recall clean`
+  dry-run by default, `--execute` to delete never-used/low-use old saves
+  (indexed `file` docs are never touched).
+- **Agent hooks** — `recall install claude|hermes|opencode|codex` wires hooks +
+  MCP registration in one command.
+- **MCP server** — `recall mcp` (stdio, JSON-RPC 2.0): `recall_search`,
+  `recall_context`, `recall_get`, `recall_recent`, `recall_save`,
+  `recall_index`, `recall_stats`. When MCP is unavailable in a harness, the
+  CLI falls back to the same DB with identical results.
+- **Register any CLI as a tool** — `recall add-tool NAME 'cmd {prompt}'` /
+  `recall run NAME "…"`: injects context, runs the command, saves the result back.
+- **Web UI** — `recall serve --port 8765` (tiny local UI, zero build).
+- **Zero external dependencies** — stdlib Python ≥ 3.12 only. No pip installs needed.
+
+## Installation
+
+```bash
+# Clone
+git clone https://github.com/Ecancan/recall.git
+cd recall
+
+# Run in place (no pip needed)
+PYTHONPATH=src python3 -m recall --help
+# or install the entry point:
+pip install -e .
+
+# (Optional) Wire Recall into your agents + (optional) autostart service
+recall install claude
+recall install hermes
+recall install opencode
+recall install codex
+recall install all            # every supported agent at once
+```
+
+`recall install all` adds the hook/snippet **and** MCP registration to each
+harness and installs a local autostart service (launchd on macOS, systemd
+user service on Linux — auto-detected). Skip the service with `--no-service`.
+
+## Quick start
+
+```bash
+# 1. Index your existing knowledge (Obsidian vault, notes folder)
+recall index ~/path/to/ObsidianVault
+
+# 2. Ask a question and get a compact, paste-ready block
+recall context "mutfak ışıkları hangi entity kimliği"
+
+# 3. Save anything you want to remember later
+recall save "Wi‑Fi şifresi router etiketinde yazıyor" \
+  --project ev --title "Wi-Fi password location"
+
+# 4. Global search (tolerant to typos, Turkish/English normalization)
+recall search "wifi sifresi" -n 3
+
+# 5. Monitor performance and token savings
+recall stats
+
+# Health check — duplicates, stale notes, empty index
+recall doctor
+```
+
+Save only durable, generalizable facts: decisions and why, artifact links
+(bare URL/path), exact error text, IDs/ports/hostnames, working-style
+preferences. Never save secret values — save *where* they live, not the creds.
+
+## Hook integration — Claude Code, Hermes, OpenCode, Codex
+
+Recall runs as a plugin inside each agent, injecting context only when the
+prompt looks like it's about prior work ("before", "last time", "the excel",
+a project name), and doing nothing (zero tokens) otherwise.
+
+| Agent | Install | What it adds |
+|---|---|---|
+| Claude Code | `recall install claude` | Hooks to `~/.claude/settings.json` + MCP |
+| Hermes | `recall install hermes` | Snippet to `~/.hermes/AGENTS.md` + MCP |
+| OpenCode | `recall install opencode` | Config snippet + MCP |
+| Codex | `recall install codex` | Config snippet + MCP |
+| All | `recall install all` | All of the above + autostart service |
+
+Manually invoke a hook (reads JSON on stdin):
+
+```bash
+echo '{"prompt":"my question","cwd":"/x"}' | python3 -m recall hook claude prompt
+```
+
+Two-gate discipline (built into the bundled skill):
+
+- **Before answering** about prior work, search first (`recall_context` /
+  `recall_search`); try synonym variants (Turkish/English, abbreviations).
+- **Before saving**, search first (novelty gate) — skip if already known and
+  unchanged; save a superseding note only when facts materially changed.
+
+## Commands
+
+```
+recall [--home DIR] [-V] {save,search,context,show,recent,index,correct,
+  forget,add-tool,run,tools,hook,install,stats,doctor,clean,export,serve,mcp}
+```
+
+| Command | What it does |
+|---|---|
+| `recall save "text" [--title T] [--kind K] [--project P] [--source S]` | Save a fact/note (deduped by content hash) |
+| `recall search "query" [-n N]` | Ranked search, one line per hit |
+| `recall context "question" [-n N] [--budget TOKENS]` | Compact context block to paste into a prompt |
+| `recall show <id\|title>` | Print one memory in full |
+| `recall recent [-k KIND] [-n N]` | Latest memories, newest first |
+| `recall index <path>...` | Index a notes folder (incremental) |
+| `recall correct <id> "new text"` | Replace a wrong memory; old kept as history (`replaces` chain) |
+| `recall forget <id\|title>` | Delete a memory |
+| `recall add-tool NAME 'cmd {prompt}'` / `recall run NAME "…"` / `recall tools` | Register & run any CLI with memory injection |
+| `recall hook <agent> <event>` | Hook entry point (JSON on stdin) |
+| `recall install claude\|hermes\|opencode\|codex\|all [--no-service]` | Wire hooks + MCP (+ autostart service unless `--no-service`) |
+| `recall stats` | Usage, speed, token savings (from the `events` log) |
+| `recall doctor` | Health check: duplicates, stale notes, DB sanity |
+| `recall clean [--days N] [--never-used] [--min-uses N] [--kind K] [--execute]` | Delete saved-but-never-used (or low-use, old) memories. **Dry-run by default**; `--execute` deletes. Never touches indexed `file` docs |
+| `recall export` | Dump all memories as JSON |
+| `recall serve [--port 8765]` | Tiny local web UI |
+| `recall mcp` | MCP server (stdio, JSON-RPC 2.0) |
+
+Global options: `--home DIR` (default `~/.recall`, env `RECALL_HOME`), `-V/--version`.
+
+## Python API
+
+```python
+from recall import Store, build_context
+
+store = Store()
+doc_id, state = store.add("The coffee machine is in the kitchen.")
+hits = store.search("coffee", limit=3)
+text, matches = build_context(store, "coffee machine location", budget=200)
+store.close()
+```
+
+## Web UI
+
+```bash
+recall serve            # http://127.0.0.1:8765
+```
+
+Browse, search, and inspect the same SQLite store — no account, no network.
+
+## Architecture & flow
+
+Recall is a local, privacy-first memory layer that sits between your knowledge
+sources (Obsidian vaults, notes, CLI saves) and every AI tool you use. One
+SQLite database (`~/.recall/recall.db`) holds everything; there are no external
+dependencies and no network calls.
 
 ### System overview
 
@@ -28,6 +252,7 @@ flowchart TB
         HOOKS["Agent hooks<br/>Claude Code · Hermes<br/>OpenCode · Codex"]
         TOOLS["Registered tools<br/>recall run"]
         WEB["Web UI<br/>recall serve<br/>:8765"]
+        MCP["MCP server<br/>recall mcp"]
     end
 
     OBS --> INGEST
@@ -41,6 +266,7 @@ flowchart TB
     CTX --> CLI
     CTX --> HOOKS
     CTX --> TOOLS
+    CTX --> MCP
     DB --> WEB
 ```
 
@@ -48,23 +274,31 @@ flowchart TB
 
 ```mermaid
 flowchart LR
-    A[".md file<br/>Obsidian vault"] --> B{"Sensitive path?<br/>private/secret/...<br/>privacy.sensitive_path"}
+    A[".md file<br/>Obsidian vault"] --> B{"Sensitive path?<br/>private/secret/şifre/gizli<br/>privacy.sensitive_path"}
     B -- yes --> X["skipped"]
-    B -- no --> C{"Frontmatter<br/>private: true ?<br/>privacy.is_private"}
+    B -- no --> C{"Frontmatter<br/>private: true / gizli: true ?<br/>privacy.is_private"}
     C -- yes --> X
-    C -- no --> D["Redact secrets<br/>privacy.redact<br/>keys · tokens · JWT · passwords"]
-    D --> E["Clean markdown<br/>store.clean_md<br/>[[links]] · tables · checkboxes"]
-    E --> F["Split into chunks<br/>store.split_chunks<br/>~90 words, heading-aware"]
-    F --> G[("docs + chunks<br/>+ FTS5 index")]
-    G --> H{"mtime+size<br/>unchanged?"}
-    H -- yes --> I["skip (incremental)"]
-    H -- no / new --> G
+    C -- no --> D{"Retired?<br/>status: superseded|retired|eski<br/>privacy.is_retired"}
+    D -- yes --> X
+    D -- no --> E["Redact secrets<br/>privacy.redact<br/>keys · tokens · JWT · passwords"]
+    E --> F["Clean markdown<br/>store.clean_md<br/>[[links]] · tables · checkboxes"]
+    F --> G["Split into chunks<br/>store.split_chunks<br/>~90 words, heading-aware"]
+    G --> H[("docs + chunks<br/>+ FTS5 index")]
+    H --> I{"mtime+size<br/>unchanged?"}
+    I -- yes --> J["skip (incremental)"]
+    I -- no / new --> H
 ```
 
 Key guarantees at ingestion:
-- **Secrets are redacted in place** (`[REDACTED:key]`, `[REDACTED:token]`, ...) before anything is stored — private keys, GitHub/AWS tokens, JWTs, `password: ...` assignments.
-- **Private notes never enter the DB**: folders matching `private|secret|şifre|gizli|...`, or frontmatter `private: true` / `gizli: true`.
-- **Retired notes are skipped**: frontmatter `status: superseded|retired|eski|...`.
+
+- **Secrets are redacted in place** (`[REDACTED:key]`, `[REDACTED:token]`, ...)
+  before anything is stored — private keys, GitHub/AWS tokens, JWTs,
+  `password: ...` assignments.
+- **Private notes never enter the DB**: folders matching
+  `private|secret|şifre|gizli|...`, or frontmatter `private: true` /
+  `gizli: true`.
+- **Retired notes are skipped**: frontmatter
+  `status: superseded|retired|eski|...`.
 - **Incremental**: unchanged files (same mtime+size+hash) are skipped on re-index.
 
 ### How a question becomes context (retrieval flow)
@@ -85,7 +319,9 @@ flowchart TB
     OUT --> LOG[("events table<br/>tokens delivered vs whole-note<br/>→ token-savings stats")]
 ```
 
-Why it's cheap: BM25 runs inside SQLite (nothing loaded into RAM), and only the winning sentences per note are delivered — typically **92–95% fewer tokens** than pasting whole notes.
+Why it's cheap: BM25 runs inside SQLite (nothing loaded into RAM), and only
+the winning sentences per note are delivered — typically **92–95 % fewer
+tokens** than pasting whole notes.
 
 ### Agent hook flow (zero-action memory)
 
@@ -111,11 +347,12 @@ When nothing is relevant, Recall returns an empty string — **zero tokens spent
 
 | Module | Responsibility |
 |---|---|
-| `store.py` | SQLite schema (`docs`, `chunks`, FTS5 `fts`, `cache`, `events`, `ledger`), ingestion, search, dedupe/correct/forget, per-doc `uses` tracking + `clean` for never-used docs |
+| `store.py` | SQLite schema (`docs`, `chunks`, FTS5 `fts`, `cache`, `events`, `ledger`), ingestion, search, dedupe/correct/forget |
 | `privacy.py` | Secret redaction patterns, sensitive-path detection, frontmatter parsing (`private` / retired filtering) |
 | `text.py` | Turkish/English normalization & folding, synonym groups, tokenization |
-| `context.py` | Token-budgeted snippet building (`build`, `snippet`); delivered hits count as uses |
-| `cli.py` | Argument parsing & command dispatch (`save`, `search`, `context`, `index`, `hook`, `install`, `stats`, `doctor`, `clean`, `show`, `recent`, `serve`, ...) |
+| `context.py` | Token-budgeted snippet building (`build`, `snippet`) |
+| `cli.py` | Argument parsing & command dispatch (`save`, `search`, `context`, `index`, `hook`, `install`, `stats`, `doctor`, `serve`, ...) |
+| `mcp.py` | MCP server (stdio, JSON-RPC 2.0) |
 | `tools.py` | Registered CLI tools (`add-tool` / `run`): injects context, runs the command, saves the result back |
 | `web.py` | Tiny local web UI served by `recall serve` |
 
@@ -134,11 +371,10 @@ erDiagram
         string replaces "FK -> docs.id (correction chain)"
         string hash "content hash (dedupe)"
         int tokens
+        int uses "delivery count (cleanup targeting)"
         float mtime
         float created
         float updated
-        int uses "retrieval count (get/context delivery)"
-        float last_used "last retrieval time"
         string text "full cleaned text"
     }
     chunks {
@@ -169,144 +405,96 @@ erDiagram
     }
 ```
 
-- `docs` — one row per memory (note or saved fact). Corrections don't delete: `correct` creates a new doc with `replaces` pointing at the old one and marks the old `superseded`. Each doc also carries `uses` / `last_used` retrieval counters (incremented on `get` and on context delivery, never on save) that power popularity ranking and `recall clean`.
-- `chunks` + virtual table `fts` (FTS5, `tokenize='unicode61 remove_diacritics 0'`) — BM25 search runs entirely in SQLite.
-- `cache` — results cached per write-generation; any write bumps the generation and invalidates stale entries.
-| `events` | Every context delivery logged (tokens delivered vs. whole-note tokens) → powers `recall stats`. Delivered hits also increment each doc's `uses` counter. |
-| `ledger` | Idempotency keys for hook/tool runs. |
-
-## Features
-- SQLite FTS5 BM25 across any language, accent‑insensitive for Turkish & English
-- **Token‑budgeted retrieval**: only the sentences that answer, not whole notes – cuts tokens 92‑95%
-- Hidden‑content filter for private notes, SSH keys, API tokens, passwords (never stored)
-- Shared cache across all tools (cache per write‑generation), searches <50ms after warm
-- Dedupe, replace, history kept (no deletions, only supersede) — except `recall clean` (below)
-- **Popularity tracking**: `uses` counter per doc (incremented on `get` / delivered context hits, never on save); frequently retrieved memories are the important ones — they get a small ranking boost and appear in `recall stats` top-used
-- **`recall clean`**: deletes memories that were saved but never (or rarely) retrieved again (dry-run by default; `--execute` deletes; default: >90 days old AND zero uses; vault `file` docs and superseded history are never deleted)
-- CLI: `recall save`, `recall context`, `recall search`, `recall stats`, `recall doctor`, `recall clean`, `recall show`, `recall recent`
-- Ready hooks for Claude Code, Codex, Hermes, OpenCode (`recall install claude` etc.)
-- Register any CLI as a tool: `recall add‑tool` / `recall run`
-- Tiny web UI (`recall serve`)
-- No external dependencies – only stdlib Python 3.9+
-
-## Installation
-```bash
-# Clone
-git clone https://github.com/Ecancan/recall
-cd recall
-
-# Install in place (no pip needed)
-python3 -m recall --help
-
-# (Optional) Add hooks to your tools
-recall install claude
-recall install hermes
-```
-
-## Quick start
-```bash
-# 1. Index your existing knowledge (Obsidian vault, notes folder)
-recall index ~/ObsidianVault
-
-# 2. Ask a question and get a snippet to paste
-recall context "mutfak ışıkları hangi entity kimliği"
-
-# 3. Save anything you want to remember later
-recall save "Wifi şifresi router etiketinde yazıyor" --project ev --title wifi
-
-# 4. Search (tolerant to typos, Turkish‑English normalization)
-recall search "wifi sifresi" -n 3
-
-# 5. Monitor performance and token savings
-recall stats
-
-# 6. Periodically remove saved-but-never-used memories (dry-run first, then --execute)
-recall clean --days 90
-recall clean --days 90 --execute
-```
-
-## Hook integration
-Recall can run as a plugin inside Claude Code, OpenCode, Hermes, Codex – injecting context only when needed, saving finished turns automatically.
-
-*Claude Code*:
-```bash
-recall install claude         # adds hooks to ~/.claude/settings.json
-```
-Then in any session, when you ask about a past decision, Recall will add the relevant context at the top (no action required).
-
-*Hermes*:
-```bash
-recall install hermes        # adds a snippet to ~/.hermes/AGENTS.md
-```
-Hermes will show the usage hint in its list of available agents.
-
-*OpenCode & Codex*: same as Hermes, writes to their config folder.
-
-Manually invoke a hook:
-```bash
-echo '{"prompt":"my question","cwd":"/x"}' | python3 -m recall hook claude prompt
-```
-
-## API (Python)
-```python
-from recall import Store, build_context
-store = Store()
-id, state = store.add("The coffee machine is in the kitchen.")
-hits = store.search("coffee", limit=3)
-text, matches = build_context(store, "coffee machine location", budget=200)
-result = store.clean(days=90, execute=False)   # dry-run: saved-but-never-used, older than 90d
-store.close()
-```
+- `docs` — one row per memory (note or saved fact). Corrections don't delete:
+  `correct` creates a new doc with `replaces` pointing at the old one and
+  marks the old `superseded`.
+- `chunks` + virtual table `fts` (FTS5, `tokenize='unicode61 remove_diacritics 0'`)
+  — BM25 search runs entirely in SQLite.
+- `cache` — results cached per write-generation; any write bumps the
+  generation and invalidates stale entries.
+- `events` — every context delivery is logged (tokens delivered vs.
+  whole-note tokens) → powers `recall stats`.
+- `ledger` — idempotency keys for hook/tool runs.
 
 ## Data location
+
 - Database: `~/.recall/recall.db` (or `$RECALL_HOME`)
 - Cache is inside the DB, no extra files.
 - Settings: none.
 
 ## Token budgeting
-A `budget` parameter (default 350 tokens) controls how many tokens may be spent on context. For each relevant memory, Recall picks just the best‑matching sentences within that budget – not the entire note.
+
+A `budget` parameter (default 350 tokens) controls how many tokens may be
+spent on context. For each relevant memory, Recall picks just the
+best-matching sentences within that budget — not the entire note. Tune with
+`recall context "…" --budget 200`.
 
 ## Privacy
+
 No private content is ever stored:
-- SSH keys, API tokens, passwords, JWT tokens are redacted at ingestion ([REDACTED])
+
+- SSH keys, API tokens, passwords, JWT tokens are redacted at ingestion
+  (`[REDACTED]`)
 - Files under `private` or `secret` directories are skipped by default
-- Private YAML frontmatter (`private: true`) is filtered
+- Private YAML frontmatter (`private: true` / `gizli: true`) is filtered
 - Whole note body never leaves storage except the sentences actually matched
 
-## Performance targets
-- Index ~1000 notes: <1 s
-- Cache‑hit search: <50 ms (measured <0.5 ms)
-- Cache‑miss search: <200 ms (measured 3–4 ms)
-- RAM use: <100 MB (measured <30 MB for 1000 notes)
-- DB size: ~2.5 MB per 100 notes (Obsidian Markdown)
+## Performance
 
-## Avenox parity
-Recall provides every feature Avenox does, but with a different architecture:
+| Operation | Target |
+|---|---|
+| Index ~1,000 notes | < 1 s |
+| Cache-hit search | < 50 ms |
+| Cache-miss search | < 200 ms |
+| RAM (1,000 notes) | < 100 MB |
+| DB size | ~2.5 MB per 100 notes (Obsidian Markdown) |
 
-- BM25 via SQLite FTS5 (Avenox used in‑memory Python BM25)
-- Token‑aware retrieval (Avenox returned entire notes)
-- Shared cache per write‑generation (Avenox had a global LRU)
-- No web UI (Avenox had one; `recall serve` now supplies a simple UI)
-- No embedding/reranker (optional, not needed for token‑saving focus)
-
-Missing pieces from Avenox that Recall **doesn’t yet have**:
-- `beyin_v3_hook.py` exact‑match logic with 3‑way decision (we will add this)
-- Jev reranker (can be a separate module if desired)
-- ZIP release script (trivial later)
-- GitHub release/update workflow (trivial later)
+Searches run in SQLite; the cache serves repeat queries at < 1 ms after warm.
 
 ## Tests
-All 18 unit tests pass:
+
 ```bash
 python3 tests/test_recall.py
+python3 tests/cov.py          # coverage report
 ```
 
 ## Future
+
 - Hook for every platform (including OpenAI Chat Completions API)
-- Embedding‑based reranker (optional)
-- Multi‑user web UI (admin panel)
+- Optional embedding-based reranker
+- Multi-user web UI (admin panel)
 - Export/import formats (JSON, CSV, Obsidian)
 - Backup/restore
 
+## FAQ
+
+**Is Recall cloud-based?** No. Everything stays in `~/.recall/recall.db` on
+your machine. No network calls during indexing, search, or context delivery.
+
+**Which agents does it work with?** Claude Code, OpenAI Codex, Hermes, and
+OpenCode — via hooks and the MCP server (`recall mcp`). Any other tool can
+call the CLI (`recall context …`) or the Python API.
+
+**Does it need an embedding model or API key?** No. Search is FTS5 BM25 with
+Turkish/English normalization. An embedding reranker is on the roadmap as an
+optional module.
+
+**How does it handle Turkish characters?** TR-fold/EN-fold normalization and
+`unicode61 remove_diacritics 0`: `sifresi` finds `şifresi`, typo-tolerant
+expansion covers the rest.
+
+**What counts as a secret and gets redacted?** Private keys, GitHub/AWS
+tokens, JWTs, and `password: …` assignments are redacted to `[REDACTED:…]`
+before storage. Paths matching `private|secret|şifre|gizli` and frontmatter
+`private: true` are skipped entirely.
+
+**Why not just paste the whole note into the prompt?** Token cost. Recall
+delivers only the answering sentences — typically 92–95 % fewer tokens — and
+logs delivered-vs-full tokens to `events` for `recall stats`.
+
+**Dependencies / license?** Stdlib-only Python ≥ 3.12, no external
+dependencies. Clone and run in place, or `pip install -e .`.
+
 ## License
-MIT – do whatever you want.
+
+MIT — do whatever you want.
