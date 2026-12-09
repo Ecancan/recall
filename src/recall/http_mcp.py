@@ -170,6 +170,55 @@ class MCPHandler(BaseHTTPRequestHandler):
             super().log_message(format, *args)
 
 
+def serve_stdio_bridge(url, token=None):
+    """stdio MCP shim: forward JSON-RPC lines to a remote Streamable-HTTP server.
+
+    For harnesses whose remote-MCP client cannot send custom headers (or insists
+    on OAuth), register this as a local stdio server instead.
+    """
+    import sys
+    import urllib.error
+    import urllib.request
+
+    headers = {"Content-Type": "application/json",
+               "Accept": "application/json, text/event-stream"}
+    if token:
+        headers["Authorization"] = "Bearer " + token
+    print(f"recall stdio→http bridge → {url}", file=sys.stderr, flush=True)
+    for line in sys.stdin:
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            req = json.loads(line)
+        except ValueError:
+            continue
+        payload = json.dumps(req).encode()
+        message = urllib.request.Request(url, data=payload, headers=headers, method="POST")
+        try:
+            with urllib.request.urlopen(message, timeout=120) as resp:
+                body = resp.read()
+                status = resp.status
+        except urllib.error.HTTPError as exc:
+            body = exc.read()
+            status = exc.code
+        except Exception as exc:  # noqa: BLE001 - report, never die silently
+            out = {"jsonrpc": "2.0", "id": req.get("id"),
+                   "error": {"code": -32000, "message": f"remote MCP unreachable: {exc}"}}
+            sys.stdout.write(json.dumps(out, ensure_ascii=False) + "\n")
+            sys.stdout.flush()
+            continue
+        if status == 202 or not body:
+            continue
+        try:
+            decoded = body.decode()
+        except UnicodeDecodeError:
+            decoded = json.dumps({"jsonrpc": "2.0", "id": req.get("id"),
+                                  "error": {"code": -32000, "message": "non-UTF8 response"}})
+        sys.stdout.write(decoded.strip() + "\n")
+        sys.stdout.flush()
+
+
 def make_http_server(home, host="127.0.0.1", port=8767, token=None):
     handler = type("BoundMCPHandler", (MCPHandler,), {"home": home, "token": token})
     return ThreadingHTTPServer((host, port), handler)
