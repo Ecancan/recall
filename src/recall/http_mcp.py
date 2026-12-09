@@ -112,9 +112,8 @@ class MCPHandler(BaseHTTPRequestHandler):
                                     "protocol": PROTOCOL_VERSION})
         if self.path.split("?")[0] != MCP_PATH:
             return self._error(404, "not found")
-        if not self._check_auth():
-            return
-        # No server-initiated SSE stream: the spec allows 405 here.
+        # 405 before the auth check: a client that probes GET first must not read
+        # this as an auth failure (it exposes no data), it only means "no SSE".
         return self._error(405, "SSE stream not supported; POST JSON-RPC to /mcp",
                            {"Allow": "POST, DELETE"})
 
