@@ -87,8 +87,10 @@ web UI (`recall serve`, default `http://127.0.0.1:8765`).
   MCP registration in one command.
 - **MCP server** — `recall mcp` (stdio, JSON-RPC 2.0): `recall_search`,
   `recall_context`, `recall_get`, `recall_recent`, `recall_save`,
-  `recall_index`, `recall_stats`. When MCP is unavailable in a harness, the
-  CLI falls back to the same DB with identical results.
+  `recall_index`, `recall_stats`. Add `--http` to serve the same tools over
+  Streamable HTTP so several machines/harnesses share one central memory
+  (bind it to loopback or a private tailnet address). When MCP is unavailable
+  in a harness, the CLI falls back to the same DB with identical results.
 - **Register any CLI as a tool** — `recall add-tool NAME 'cmd {prompt}'` /
   `recall run NAME "…"`: injects context, runs the command, saves the result back.
 - **Web UI** — `recall serve --port 8765` (tiny local UI, zero build).
@@ -197,9 +199,35 @@ recall [--home DIR] [-V] {save,search,context,show,recent,index,correct,
 | `recall clean [--days N] [--never-used] [--min-uses N] [--kind K] [--execute]` | Delete saved-but-never-used (or low-use, old) memories. **Dry-run by default**; `--execute` deletes. Never touches indexed `file` docs |
 | `recall export` | Dump all memories as JSON |
 | `recall serve [--port 8765]` | Tiny local web UI |
-| `recall mcp` | MCP server (stdio, JSON-RPC 2.0) |
+| `recall mcp [--http --host H --port 8767 --token-file F]` | MCP server: stdio by default, `--http` = Streamable HTTP endpoint `/mcp` |
 
 Global options: `--home DIR` (default `~/.recall`, env `RECALL_HOME`), `-V/--version`.
+
+## One central memory over a private network (MCP over HTTP)
+
+The stdio server is per-process; when several machines (a laptop, a homelab box,
+containers) should share **one** memory, run Recall once and expose the same
+tools over Streamable HTTP:
+
+```bash
+# on the host that owns the data
+recall mcp --http --host 127.0.0.1 --port 8767 --token-file ~/.recall/mcp.token
+
+# any client: POST JSON-RPC to /mcp, bearer token in Authorization
+curl -s http://127.0.0.1:8767/mcp -H "Authorization: Bearer $TOKEN" \
+  -H 'content-type: application/json' \
+  -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'
+```
+
+- Endpoint is `POST /mcp` (JSON-RPC single message or batch; notifications get
+  `202`), `GET /health` for supervisors, `DELETE /mcp` is a no-op.
+- `--token-file` makes every request require `Authorization: Bearer <token>`;
+  without it the server trusts the network it is bound to, so bind it to
+  loopback or a private tailnet/VPN address — never a public interface.
+- Put it behind TLS when it leaves loopback (e.g. `tailscale serve` gives you
+  `https://<host>.<tailnet>.ts.net` with a real certificate and no open port).
+- Point every harness at that URL (registered as an HTTP MCP server) and they
+  all read/write the same SQLite bank on the server.
 
 ## Python API
 

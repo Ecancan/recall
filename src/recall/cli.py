@@ -1,6 +1,7 @@
 """recall CLI: short commands, short output."""
 import argparse
 import json
+import os
 import sys
 import time
 
@@ -56,7 +57,11 @@ def build_parser():
         ("--json", {"action": "store_true"}))
     cmd("export", "dump all memories as JSON", ("--out", {}))
     cmd("serve", "tiny local web UI", ("--port", {"type": int, "default": 8765}))
-    cmd("mcp", "run as MCP server (stdio, JSON-RPC 2.0)")
+    cmd("mcp", "run as MCP server (stdio; --http for streamable HTTP over TCP)",
+        ("--http", {"action": "store_true", "help": "serve Streamable HTTP instead of stdio"}),
+        ("--host", {"default": "127.0.0.1", "help": "bind address for --http (loopback or tailnet IP)"}),
+        ("--port", {"type": int, "default": 8767, "help": "port for --http"}),
+        ("--token-file", {"default": "", "help": "file with a bearer token required from HTTP clients"}))
     return p
 
 
@@ -151,7 +156,8 @@ def run(a, s):
             print(json.dumps(r, ensure_ascii=False, indent=2))
         else:
             for row in r["rows"][:20]:
-                print(f"{"del" if a.execute else "would delete"}  {row['kind']:10} uses={row['uses']}  "
+                verb = "del" if a.execute else "would delete"
+                print(f"{verb}  {row['kind']:10} uses={row['uses']}  "
                       f"{(row['title'] or '')[:60]}  {row['id']}")
             if r["deleted"]:
                 print(f"cleaned {r['deleted']} doc(s) (>{a.days}d old, "
@@ -173,8 +179,17 @@ def run(a, s):
         from .web import serve
         serve(s.home, a.port)
     elif c == "mcp":
-        from .mcp import serve_mcp
-        serve_mcp(s.home)
+        if getattr(a, "http", False):
+            from .http_mcp import serve_mcp_http
+            token = None
+            tf = a.token_file or os.environ.get("RECALL_MCP_TOKEN_FILE", "")
+            if tf:
+                with open(os.path.expanduser(tf), encoding="utf-8") as fh:
+                    token = fh.read().strip() or None
+            serve_mcp_http(s.home, a.host, a.port, token)
+        else:
+            from .mcp import serve_mcp
+            serve_mcp(s.home)
     return 0
 
 
