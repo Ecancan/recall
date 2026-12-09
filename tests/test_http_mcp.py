@@ -124,6 +124,30 @@ def test_bearer_token_required(d):
     srv.shutdown()
 
 
+@test
+def test_chunked_body_and_connection_close(d):
+    srv = serve(d / "h")
+    import socket
+    body = json.dumps({"jsonrpc": "2.0", "id": 9, "method": "ping"}).encode()
+    req = (b"POST /mcp HTTP/1.1\r\nHost: 127.0.0.1\r\n"
+           b"Content-Type: application/json\r\nTransfer-Encoding: chunked\r\n\r\n")
+    req += b"%x\r\n" % len(body) + body + b"\r\n0\r\n\r\n"
+    s = socket.create_connection(("127.0.0.1", srv.server_port), timeout=10)
+    s.sendall(req)
+    data = b""
+    while True:
+        part = s.recv(4096)
+        if not part:
+            break
+        data += part
+    s.close()
+    head, _, payload = data.partition(b"\r\n\r\n")
+    assert b"200" in head.split(b"\r\n")[0], head
+    assert b"connection: close" in head.lower(), head
+    assert json.loads(payload)["id"] == 9, payload
+    srv.shutdown()
+
+
 if __name__ == "__main__":
     failed = 0
     for t in PASSED:

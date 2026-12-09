@@ -44,10 +44,14 @@ class MCPHandler(BaseHTTPRequestHandler):
         body = b""
         if payload is not None:
             body = json.dumps(payload, ensure_ascii=False).encode()
+        # Stateless and cheap: never keep the connection alive, so a client that
+        # half-sends a body can never desync the next request line.
+        self.close_connection = True
         self.send_response(code)
         if body:
             self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
+        self.send_header("Connection", "close")
         self.send_header("MCP-Protocol-Version", PROTOCOL_VERSION)
         session = self.headers.get("Mcp-Session-Id")
         if session:
@@ -57,6 +61,39 @@ class MCPHandler(BaseHTTPRequestHandler):
         self.end_headers()
         if body and self.command != "HEAD":
             self.wfile.write(body)
+
+    def _read_body(self):
+        """Body bytes, honouring Content-Length and chunked transfer encoding."""
+        encoding = (self.headers.get("Transfer-Encoding") or "").lower()
+        if "chunked" in encoding:
+            chunks = []
+            total = 0
+            while True:
+                line = self.rfile.readline(65536).strip()
+                if not line:
+                    break
+                try:
+                    size = int(line.split(b";")[0], 16)
+                except ValueError:
+                    raise ValueError("bad chunk size")
+                if size == 0:
+                    self.rfile.readline(65536)  # trailer
+                    break
+                total += size
+                if total > MAX_BODY:
+                    raise ValueError("oversized body")
+                chunks.append(self.rfile.read(size))
+                self.rfile.read(2)  # trailing CRLF
+            return b"".join(chunks)
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            raise ValueError("bad Content-Length")
+        if length <= 0:
+            return b""
+        if length > MAX_BODY:
+            raise ValueError("oversized body")
+        return self.rfile.read(length)
 
     def _error(self, code, message, headers=None):
         self._send(code, {"jsonrpc": "2.0", "id": None,
@@ -97,12 +134,11 @@ class MCPHandler(BaseHTTPRequestHandler):
         if not self._check_auth():
             return
         try:
-            length = int(self.headers.get("Content-Length") or 0)
-        except ValueError:
-            return self._error(400, "bad Content-Length")
-        if length <= 0 or length > MAX_BODY:
-            return self._error(400, "empty or oversized body")
-        raw = self.rfile.read(length)
+            raw = self._read_body()
+        except ValueError as exc:
+            return self._error(400, str(exc))
+        if not raw:
+            return self._error(400, "empty body")
         try:
             payload = json.loads(raw.decode("utf-8"))
         except (UnicodeDecodeError, ValueError):
