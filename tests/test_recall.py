@@ -11,7 +11,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
 from recall import context as ctx, privacy, text, tools  # noqa: E402
-from recall.cli import main  # noqa: E402
+from recall.cli import _ago, main  # noqa: E402
 from recall.store import Store  # noqa: E402
 
 PASSED = []
@@ -226,6 +226,16 @@ def test_cli(d):
     assert "14:00" in run("context", "toplantı ne zaman")[1]
     assert "saved" in run("stats")[1] or "tokens" in run("stats")[1]
     assert run("doctor")[0] == 0 and "clean" in run("doctor")[1]
+
+
+@test
+def test_ago_clamps_future_timestamps(d):
+    now = time.time()
+    assert _ago(now + 60) == "0m"
+    assert _ago(now + 7200) == "0m"
+    assert _ago(now - 120) == "2m"
+    assert _ago(now - 2 * 3600) == "2h"
+    assert _ago(now - 3 * 86400) == "3d"
 
 
 @test

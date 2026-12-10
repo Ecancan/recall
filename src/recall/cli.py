@@ -10,7 +10,7 @@ from .store import HOME, Store
 
 
 def _ago(ts):
-    d = time.time() - ts
+    d = max(0, time.time() - ts)  # clamp future timestamps (clock skew)
     return f"{int(d // 86400)}d" if d >= 86400 else f"{int(d // 3600)}h" if d >= 3600 else f"{int(d // 60)}m"
 
 
