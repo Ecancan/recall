@@ -1,5 +1,5 @@
 """Local web UI (stdlib only): serves the prebuilt dashboard in web_dist/ plus a small read-only JSON API.
-Binds to 127.0.0.1 only. Rebuild the UI with `npm run build` in web/."""
+Binds to 127.0.0.1 only. web_dist/ is not in git; build it with `npm ci && npm run build` in web/."""
 import json
 import mimetypes
 import time

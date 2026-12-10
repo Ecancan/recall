@@ -93,7 +93,7 @@ web UI (`recall serve`, default `http://127.0.0.1:8765`).
   in a harness, the CLI falls back to the same DB with identical results.
 - **Register any CLI as a tool** — `recall add-tool NAME 'cmd {prompt}'` /
   `recall run NAME "…"`: injects context, runs the command, saves the result back.
-- **Web UI** — `recall serve --port 8765` (tiny local UI, zero build).
+- **Web UI** — `recall serve --port 8765` (local dashboard; build it once, see [Web UI](#web-ui)).
 - **Zero external dependencies** — stdlib Python ≥ 3.12 only. No pip installs needed.
 
 ## Installation
@@ -244,7 +244,8 @@ store.close()
 ## Web UI
 
 ```bash
-recall serve            # http://127.0.0.1:8765
+(cd web && npm ci && npm run build)   # once, and after UI changes; needs Node
+recall serve                          # http://127.0.0.1:8765
 ```
 
 Browse, search, and inspect the same SQLite store — no account, no network.
