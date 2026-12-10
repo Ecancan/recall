@@ -2,6 +2,7 @@
 import hashlib
 import json
 import os
+import re
 import shlex
 import shutil
 import subprocess
@@ -186,9 +187,37 @@ def install_skill(remove=False):
     return out
 
 
+_HEADING_RE = re.compile(r"^#{1,2} ")
+
+
+def _block_tail(rest):
+    """rest begins at the marker line. Return everything after the Recall block ends:
+    the next heading of level 1 or 2, or end of file. The block itself is cut out."""
+    lines = rest.splitlines(keepends=True)
+    offset = 0
+    cut = len(rest)  # default: block runs to EOF
+    for i, ln in enumerate(lines):
+        if i == 0:
+            offset = len(ln)  # skip the marker line itself
+            continue
+        if _HEADING_RE.match(ln):
+            cut = offset
+            break
+        offset += len(ln)
+    return rest[cut:]
+
+
+def _join(*parts):
+    cleaned = [str(p).strip("\n") for p in parts if p is not None]
+    body = "\n\n".join(c for c in cleaned if c.strip())
+    return (body + "\n") if body else ""
+
+
 def install_snippet(path, remove=False):
     """Append the instruction block to AGENTS.md / CLAUDE.md style files (Codex, Hermes, OpenCode read these).
-    If the block exists but is stale (no proactively-save line), replace it instead of skipping."""
+    If the block exists but is stale (no proactively-save line), replace it instead of skipping.
+    Removal/rewrite cuts only the block (marker to the next level 1-2 heading or EOF) and keeps
+    any text that follows it, so user sections below the Recall block are never lost."""
     path = Path(path).expanduser()
     text = path.read_text() if path.exists() else ""
     marker = "## Shared memory (Recall)"
@@ -196,14 +225,20 @@ def install_snippet(path, remove=False):
         if not remove:
             if "Popularity & cleaning" in text:
                 return path, False
-            head, _, _tail = text.partition(marker)
-            path.write_text(head.rstrip() + "\n\n" + SNIPPET)
-            return path, True
-        text = text.split(marker)[0].rstrip() + "\n"
-        path.write_text(text)
+        head, _, rest = text.partition(marker)
+        tail = _block_tail(rest)
+        if remove:
+            new_text = _join(head, tail)
+        else:
+            new_text = _join(head, SNIPPET, tail)
+        if path.exists():
+            path.with_suffix(path.suffix + ".recall-bak").write_text(text)
+        path.write_text(new_text)
         return path, True
     if remove:
         return path, False
+    if path.exists():
+        path.with_suffix(path.suffix + ".recall-bak").write_text(text)
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text((text.rstrip() + "\n\n" if text else "") + SNIPPET)
     return path, True

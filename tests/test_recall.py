@@ -173,6 +173,35 @@ def test_snippet_install(d):
 
 
 @test
+def test_snippet_remove_keeps_content_after_block(d):
+    f = d / "AGENTS.md"
+    f.write_text("# mine\n\n## Shared memory (Recall)\nold snippet\n\n# below\nkept\n")
+    assert tools.install_snippet(f, remove=True)[1] is True
+    assert f.read_text() == "# mine\n\n# below\nkept\n"
+    assert (d / "AGENTS.md.recall-bak").exists()
+
+
+@test
+def test_snippet_refresh_keeps_content_after_block(d):
+    f = d / "AGENTS.md"
+    f.write_text("# mine\n\n## Shared memory (Recall)\nstale block\n\n# below\nkept\n")
+    assert tools.install_snippet(f)[1] is True
+    content = f.read_text()
+    assert "Popularity & cleaning" in content
+    assert "# below\nkept\n" in content
+    assert content.index("## Shared memory (Recall)") < content.index("# below")
+    assert (d / "AGENTS.md.recall-bak").exists()
+
+
+@test
+def test_snippet_remove_block_at_eof(d):
+    f = d / "AGENTS.md"
+    f.write_text("user content\n\n## Shared memory (Recall)\nstale block\n")
+    tools.install_snippet(f, remove=True)
+    assert f.read_text() == "user content\n"
+
+
+@test
 def test_run_tool_injects_and_saves(d):
     s = Store(d / "h")
     s.add("Proje kod adı Recall ve veriler ~/.recall altında durur.", title="proje")
