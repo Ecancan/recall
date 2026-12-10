@@ -1,6 +1,6 @@
 ---
 name: recall
-description: "Recall memory discipline: search before answering; save task specs at task start, change records after code/config edits, and Q&A answers for reuse."
+description: "Load at the start of EVERY session. Recall session note taker: match the session to existing Recall context, take notes while working, save a closing summary; search before answering."
 ---
 
 # Recall — remember & retrieve correctly
@@ -9,7 +9,41 @@ Recall is a local SQLite + FTS5 memory bank. `file` docs come from indexed vault
 
 Beyond facts, Recall is the **session log**: every substantive task started, code/config change made, and question answered should land here as a structured record (`task` / `change` / `qa`), so the next session can reconstruct *why* something exists and *what changed* — not just facts. The older kinds (`note`, `decision`, `error`, `config`, `preference`) still apply; `turn` is auto-saved by tools and is not a substitute for curated records.
 
-Tools (MCP): `recall_search`, `recall_context`, `recall_get`, `recall_recent`, `recall_save`, `recall_index`, `recall_stats`, `recall_clean`. CLI equivalents: `recall search/context/get/recent/save/index/stats/clean`. `kind` is a free-text label — use the exact spellings in this skill (`task`, `change`, `qa`, `note`, `decision`, `error`, `config`, `preference`); retrieval filters by exact kind string. Recommended save form: `recall save --kind <kind> --project <project> --title "<title>" "<text>"` (MCP `recall_save`: same `kind`/`project`/`title` fields).
+Tools (MCP): `recall_search`, `recall_context`, `recall_get`, `recall_recent`, `recall_save`, `recall_index`, `recall_stats`, `recall_clean`. CLI equivalents: `recall search/context/get/recent/save/index/stats/clean`. `kind` is a free-text label — use the exact spellings in this skill (`session`, `task`, `change`, `qa`, `note`, `decision`, `error`, `config`, `preference`); retrieval filters by exact kind string. Recommended save form: `recall save --kind <kind> --project <project> --title "<title>" "<text>"` (MCP `recall_save`: same `kind`/`project`/`title` fields).
+
+## Session note taker (every session, no exceptions)
+
+You are this session's note taker. Every session ends up in Recall, linked to what Recall already knows. Do this without being asked. It applies even to a short one-question session (then steps 1 and 4 collapse into a single save).
+
+**1. Match — first turn, before working.** Run `recall_search` / `recall_context` with 2-4 keyword variants (TR + EN) from the user's request. Open the best hits with `recall_get`. Then pick:
+- `project`: reuse the existing project name of a matching record. For a `file` hit, use the project the note is about, not its folder label (`10-Projects`). Create a new short name only if nothing matches.
+- `related`: the ids of the 1-3 records that really are about this work. If none, write `none`. Never force a match.
+
+**2. Open — right after matching.** `recall_save` with `kind="session"`, title `session: <YYYY-MM-DD HHMM> <topic> — start`:
+
+```
+Session <YYYY-MM-DD HHMM> (<agent>@<host>). Goal: <user's words>. Related: <ids + titles, or none>. Prior context: <1-2 lines of what was already known>. Keywords: <TR/EN>.
+```
+
+The `<YYYY-MM-DD HHMM> <topic>` part is the **session key**. Use it unchanged in every later title of this session.
+
+**3. Note — during the session, at milestones.** Save a short checkpoint when something happens that a future session needs: a finding or root cause, a decision, a completed change, an error that cost time, the user correcting you or changing the goal. Save it before moving on. Title `session: <key> — <what happened>`, same `project`. Write only what is new since the last note:
+
+```
+Session <key>. <What happened, with exact paths/commands/errors>. Verified: <how, or not verified>. Related: <ids>.
+```
+
+Use `kind="change"`, `"decision"`, `"error"` or `"qa"` instead of `session` when the note is one of those (formats below), still with the session key in the text. One event = one record; do not save it twice. Do not save per message or per tool call.
+
+**4. Close — when the task is finished, and again if more work follows.** Title `session: <key> — summary`:
+
+```
+Session <key> summary. Goal: <...>. Done: <results>. Changed: <files/services, or nothing>. Open: <unfinished, pending decisions>. Related: <ids, including this session's records>. Keywords: <TR/EN>.
+```
+
+You may not get a warning before a session ends, so write the summary before your final report, not "later".
+
+Rules: `recall_save` only adds records, so never re-save the whole history; add the delta. Never include secret values. Tell the user in one line what was saved. If Recall is unreachable, say so once and do not claim anything was saved.
 
 ## Two-gate rule: before you answer, before you save
 
@@ -126,9 +160,9 @@ Each memory carries a `uses` counter that measures how often it was **actually r
 
 ## Setup (if Recall is not wired yet)
 
-- MCP server: `recall mcp` (stdio). Universal installer: `recall install all` wires hooks/snippets + MCP registration into Claude/Codex/Hermes/OpenCode and installs the web UI autostart service (launchd on macOS, systemd user on Linux, auto-detected). Skip the service with `--no-service`.
-- Index a vault/dir: `recall index <path>` (incremental; respects privacy front-matter). Web UI: `recall serve --port 8765`.
-- If MCP tools are unavailable in a harness, fall back to the CLI (`recall save/search/context/...`) — same DB, same results.
+- **One central server, no local ones.** Every agent connects over MCP (streamable HTTP) to `https://agent-services.tail9917a4.ts.net:8443/mcp` with a bearer token from its own secret store (tailnet only). Web UI: `https://agent-services.tail9917a4.ts.net:8444`.
+- On client machines never run `recall mcp`, `recall serve`, `recall install` or the `recall` CLI: they create or use a separate local database. Where this skill shows a CLI command, call the matching MCP tool (`recall_save`, `recall_search`, ...).
+- If the MCP tools are unavailable, say so. Do not fall back to a local store.
 
 ## Session-end sweep
 

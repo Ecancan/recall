@@ -61,7 +61,7 @@ PAGE = """<!DOCTYPE html>
             margin: 0 auto;
         }
         .container {
-            width: 100%;
+            width: 100%%;
         }
         .header {
             display: flex;
@@ -87,7 +87,7 @@ PAGE = """<!DOCTYPE html>
             margin-bottom: var(--spacing-xl);
         }
         .search-input {
-            width: 100%;
+            width: 100%%;
             padding: var(--spacing-md);
             background: var(--warm-dark-raised);
             border: 1px solid var(--warm-dark-hairline);
@@ -241,7 +241,7 @@ def render(store, q):
     <div class="stat-card">
         <h3>Tokens Saved</h3>
         <div class="stat-value">{stats['tokens_saved']}</div>
-        <div class="stat-note">{stats['saved_percent']}% reduction</div>
+        <div class="stat-note">{stats['saved_percent']}%% reduction</div>
     </div>
     <div class="stat-card">
         <h3>Search Speed</h3>
