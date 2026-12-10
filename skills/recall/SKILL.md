@@ -35,7 +35,30 @@ Session <key>. <What happened, with exact paths/commands/errors>. Verified: <how
 
 Use `kind="change"`, `"decision"`, `"error"` or `"qa"` instead of `session` when the note is one of those (formats below), still with the session key in the text. One event = one record; do not save it twice. Do not save per message or per tool call.
 
-**4. Close — when the task is finished, and again if more work follows.** Title `session: <key> — summary`:
+**Code changes — mandatory `change` record.** Save a `change` record (format under *Session lifecycle logging*) as soon as a change set is done and checked, without being asked, when **any** of these is true:
+- **Large:** the change set touches 3+ files, or roughly 50+ changed lines, or adds/removes a module, endpoint, command or dependency.
+- **Critical:** it touches auth/permissions, secrets handling, data storage or schemas/migrations, deploy/service/CI config, networking/ports/proxies, billing, deletion/cleanup logic, or anything running in production or shared by other agents/users.
+- **Behavior:** it changes what users or other agents see or rely on (API, CLI flags, defaults, file formats, skill/instruction text).
+
+One record per logical change set, not per edit or tool call: several edits for the same fix = one record; a follow-up fix that changes the picture = a new record that says what it supersedes. Small edits that meet none of the rules above go into the topic's checkpoint or summary instead. A change that was not verified is still recorded, with `Verification: not run`.
+
+**Topic switch — hand off, then classify.** A topic switch is when the user moves to a different goal before the current one is closed (different project/system, or a different problem in the same project). Signals: a new request unrelated to the current task, "şimdi şuna bakalım", "başka bir konu", "bu arada", a question about another system. A follow-up on the same goal (clarification, next step, fixing what you just did) is not a switch. When it happens, before working on the new topic:
+
+1. **Hand off the old topic.** Save `kind="session"`, title `session: <key> — handoff: <old topic>`:
+
+   ```
+   Session <key> handoff. Topic: <old topic>. Status: done | paused | blocked. Done so far: <results>. Left off at: <exact last step, file/command/state>. Next: <what to do to resume>. Open: <pending decisions/questions>. Related: <ids of this topic's records>.
+   ```
+
+   Skip it only if the old topic already has a summary or handoff and nothing happened since. A single answered question needs no handoff — its `qa` record is enough.
+2. **Classify the new topic** and record it:
+   - **A question** (the user wants an answer, nothing gets changed) → no new session; answer, then save a `qa` record in the current session (session key in the text).
+   - **Work on the same project or goal family** (next task in the same repo/system) → stay in the current session; save a `task` record for it and keep using the same key.
+   - **A completely different topic** (other project/system, no link to the session's goal) → treat it as a new session: run step 1 (Match) for it and open a new `session ... — start` record with a new key (`<YYYY-MM-DD HHMM> <new topic>`). Put the previous key in `Related:` so both can be found. From then on use the new key; if the user returns to the old topic, go back to the old key and start from its handoff.
+
+If you are unsure whether it is a switch or which class it is, pick the cheaper option: write the handoff (it costs one record) and keep the current key.
+
+**4. Close — when a topic is finished (answered, or changed and verified), and again if more work follows.** Each session key gets its own summary. Title `session: <key> — summary`:
 
 ```
 Session <key> summary. Goal: <...>. Done: <results>. Changed: <files/services, or nothing>. Open: <unfinished, pending decisions>. Related: <ids, including this session's records>. Keywords: <TR/EN>.
@@ -61,7 +84,7 @@ Three record types form the spine of every substantive session. Save each **near
 
 **1. Task record — at task start (`kind="task"`).** As soon as a new task's goal and requirements are clear (usually within the first turns), before or alongside starting implementation. Content: goal in the user's own words, requirements, constraints, affected systems/parts, and what "done" looks like. If the spec changes materially mid-task, save an updated spec noting it supersedes the previous one — do not silently edit history.
 
-**2. Change record — immediately after each change (`kind="change"`).** Every code change, config change, or other critical modification gets a record right after it is made (and ideally verified): which request it came from (quote/link the task), which files/modules/sections were affected, what actually changed (1-3 lines), how it was verified (test/command + result, or "not run"), commit/branch if any, date, project. Config edits count — env files, service definitions, automations, settings. Never include secret *values* in a change record: say "rotated the key in ~/.config/…" without the key.
+**2. Change record — immediately after each change set (`kind="change"`).** Every large, critical or behavior-changing code/config change (thresholds under *Session note taker → Code changes*) gets a record right after it is made (and ideally verified); one record per logical change set: which request it came from (quote/link the task), which files/modules/sections were affected, what actually changed (1-3 lines), how it was verified (test/command + result, or "not run"), commit/branch if any, date, project. Config edits count — env files, service definitions, automations, settings. Never include secret *values* in a change record: say "rotated the key in ~/.config/…" without the key.
 
 **3. Q&A record — after answering (`kind="qa"`).** Every substantive answered question gets a record: the question (user's wording or a faithful normalization), the answer (concise, self-contained), as-of date, sources/links, and likely future query words in Turkish + English. This is the cache: when the user (or another agent) asks again, retrieval hits this record instead of redoing the research.
 
@@ -169,10 +192,11 @@ Each memory carries a `uses` counter that measures how often it was **actually r
 Before closing a substantive session, run `recall_recent` and distill anything durable you missed into `recall_save`, then `recall_stats` to audit that the store isn't bloating. The sweep has a checklist, not just a vibe:
 
 1. Every new task started this session has a `task` record (goal, requirements, constraints, affected parts).
-2. Every code/config/critical change made this session has a `change` record (request source, files affected, what changed, verification).
-3. Every substantive question answered this session has a `qa` record (question, answer, as-of date, sources).
-4. Decisions, artifact links, errors, preferences from the session are saved (existing triggers).
-5. No record contains a secret value; no duplicates slipped past the novelty gate.
+2. Every large, critical or behavior-changing code/config change set made this session has a `change` record (request source, files affected, what changed, verification).
+3. Every topic the user left before it was closed has a `handoff` record (status, where it stopped, next step); every topic switched to a new session has its own `start` and `summary`.
+4. Every substantive question answered this session has a `qa` record (question, answer, as-of date, sources).
+5. Decisions, artifact links, errors, preferences from the session are saved (existing triggers).
+6. No record contains a secret value; no duplicates slipped past the novelty gate.
 
 Fill any gap now, while the detail still exists. This mirrors Basic Memory's `memory-reflect` maintenance skill and Letta's sleep-time consolidation: curation is a deliberate pass, not an automatic spill from the live turn stream. Curated saves (`recall_save`) and the raw indexed corpus (`recall_index`) stay separate systems — `recall_index` ingests files; it does not replace curated saves.
 
