@@ -1,15 +1,30 @@
+import { Link } from "react-router"
+
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
-import { Empty, Meta } from "@/components/shared"
+import { Empty, Meta, PageHeader } from "@/components/shared"
+import { useOverview } from "@/app/use-overview"
 import { compact, num, pct, ago } from "@/lib/format"
 import { cn } from "@/lib/utils"
 import type { Overview } from "@/lib/types"
-import { Stat } from "./stat"
-import { ActivityCard } from "./activity-card"
-import { BudgetCard } from "./budget-card"
-import { Bars } from "./bars"
-import { DocList } from "./doc-list"
+import { Stat } from "./components/stat"
+import { ActivityCard } from "./components/activity-card"
+import { BudgetCard } from "./components/budget-card"
+import { Bars } from "./components/bars"
+import { DocList } from "./components/doc-list"
 
-export function OverviewView({ ov, onOpen, onSearch, onFilter }: { ov: Overview; onOpen: (id: string) => void; onSearch: (q: string) => void; onFilter: (k: "kind" | "project", v: string) => void }) {
+const recordsWith = (key: string, value: string) => `/records?${new URLSearchParams({ [key]: value })}`
+
+export function OverviewPage() {
+  const { ov, error } = useOverview()
+  return (
+    <>
+      <PageHeader title="Overview" description="Index and usage at a glance" />
+      {error ? <p className="py-12 text-center text-sm text-destructive">{error}</p> : ov ? <OverviewBody ov={ov} /> : <Empty>Loading…</Empty>}
+    </>
+  )
+}
+
+function OverviewBody({ ov }: { ov: Overview }) {
   const cacheRate = pct(ov.search_cache_hits, ov.searches)
   const kinds = Object.entries(ov.by_kind)
   const kindTone = ["bg-foreground/70", "bg-foreground/50", "bg-foreground/35", "bg-foreground/25", "bg-foreground/18", "bg-foreground/12"]
@@ -31,17 +46,17 @@ export function OverviewView({ ov, onOpen, onSearch, onFilter }: { ov: Overview;
         {ov.used_once_plus ? (
           <Card size="sm">
             <CardHeader><CardTitle>Most retrieved</CardTitle><CardDescription>Records agents pulled most often</CardDescription></CardHeader>
-            <CardContent><DocList docs={ov.top_used.filter((d) => d.uses)} onOpen={onOpen} right={(d) => `${d.uses}×`} /></CardContent>
+            <CardContent><DocList docs={ov.top_used.filter((d) => d.uses)} right={(d) => `${d.uses}×`} /></CardContent>
           </Card>
         ) : (
           <Card size="sm">
             <CardHeader><CardTitle>Largest records</CardTitle><CardDescription>No record retrieved yet, so these weigh most on the index</CardDescription></CardHeader>
-            <CardContent><DocList docs={ov.largest} onOpen={onOpen} right={(d) => `${compact.format(d.tokens ?? 0)} tok`} /></CardContent>
+            <CardContent><DocList docs={ov.largest} right={(d) => `${compact.format(d.tokens ?? 0)} tok`} /></CardContent>
           </Card>
         )}
         <Card size="sm">
           <CardHeader><CardTitle>Recently written</CardTitle><CardDescription>Latest records from any client</CardDescription></CardHeader>
-          <CardContent><DocList docs={ov.recent_docs} onOpen={onOpen} right={(d) => ago(d.updated)} /></CardContent>
+          <CardContent><DocList docs={ov.recent_docs} right={(d) => ago(d.updated)} /></CardContent>
         </Card>
         <Card size="sm">
           <CardHeader><CardTitle>Frequent queries</CardTitle><CardDescription>Repeated searches, with average hits</CardDescription></CardHeader>
@@ -50,13 +65,13 @@ export function OverviewView({ ov, onOpen, onSearch, onFilter }: { ov: Overview;
               <ul className="-mx-2 flex flex-col">
                 {ov.top_queries.map((t) => (
                   <li key={t.q}>
-                    <button onClick={() => onSearch(t.q)} className="flex w-full items-center gap-3 rounded-md px-2 py-2 text-left transition-colors hover:bg-accent">
+                    <Link to={recordsWith("q", t.q)} className="flex w-full items-center gap-3 rounded-md px-2 py-2 text-left transition-colors hover:bg-accent">
                       <span className="min-w-0 flex-1">
                         <span className="block truncate text-sm">{t.q}</span>
                         <span className="block truncate text-xs text-muted-foreground">{t.tools} · {t.hits} hits avg · {ago(t.last)}</span>
                       </span>
                       <span className="shrink-0 font-mono text-xs text-muted-foreground tabular-nums">{t.n}×</span>
-                    </button>
+                    </Link>
                   </li>
                 ))}
               </ul>
@@ -77,11 +92,11 @@ export function OverviewView({ ov, onOpen, onSearch, onFilter }: { ov: Overview;
               <ul className="grid grid-cols-2 gap-x-4 gap-y-1">
                 {kinds.map(([k, n], i) => (
                   <li key={k}>
-                    <button onClick={() => onFilter("kind", k)} className="flex h-7 w-full items-center gap-2 rounded-md px-1 text-sm transition-colors hover:bg-accent">
+                    <Link to={recordsWith("kind", k)} className="flex h-7 w-full items-center gap-2 rounded-md px-1 text-sm transition-colors hover:bg-accent">
                       <span className={cn("size-2 shrink-0 rounded-sm", kindTone[Math.min(i, kindTone.length - 1)])} />
                       <span className="truncate text-muted-foreground">{k}</span>
                       <span className="ml-auto font-mono text-xs tabular-nums">{n}</span>
-                    </button>
+                    </Link>
                   </li>
                 ))}
               </ul>
@@ -90,7 +105,7 @@ export function OverviewView({ ov, onOpen, onSearch, onFilter }: { ov: Overview;
             </div>
             <div className="flex flex-col gap-3">
               <h3 className="text-xs text-muted-foreground">By project</h3>
-              <Bars items={ov.by_project} onPick={(k) => onFilter("project", k)} />
+              <Bars items={ov.by_project} href={(k) => recordsWith("project", k)} />
             </div>
           </CardContent>
         </Card>
@@ -107,11 +122,11 @@ export function OverviewView({ ov, onOpen, onSearch, onFilter }: { ov: Overview;
                 <ul className="-mx-1 flex flex-col">
                   {ov.zero_hit.map((z) => (
                     <li key={z.q}>
-                      <button onClick={() => onSearch(z.q)} className="flex h-7 w-full items-center gap-3 rounded-md px-1 text-left text-sm transition-colors hover:bg-accent">
+                      <Link to={recordsWith("q", z.q)} className="flex h-7 w-full items-center gap-3 rounded-md px-1 text-left text-sm transition-colors hover:bg-accent">
                         <span className="size-1.5 shrink-0 rounded-full bg-destructive/70" />
                         <span className="min-w-0 flex-1 truncate">{z.q}</span>
                         <span className="font-mono text-xs text-muted-foreground tabular-nums">{z.n > 1 ? `${z.n}× · ` : ""}{ago(z.last)}</span>
-                      </button>
+                      </Link>
                     </li>
                   ))}
                 </ul>

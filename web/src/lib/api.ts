@@ -1,17 +1,18 @@
 import { useEffect, useState } from "react"
 
+// Fetches JSON for `url`; data is only returned for the URL it was fetched with, so a
+// changed URL never shows the previous response.
 export function useJSON<T>(url: string | null) {
-  const [data, setData] = useState<T | null>(null)
-  const [error, setError] = useState<string | null>(null)
+  const [state, setState] = useState<{ url: string; data: T | null; error: string | null } | null>(null)
   useEffect(() => {
-    if (!url) return setData(null)
+    if (!url) return
     const ctl = new AbortController()
-    setError(null)
     fetch(url, { signal: ctl.signal })
       .then((r) => (r.ok ? r.json() : Promise.reject(new Error(`${r.status} ${r.statusText}`))))
-      .then(setData)
-      .catch((e) => e.name !== "AbortError" && setError(String(e.message ?? e)))
+      .then((data: T) => setState({ url, data, error: null }))
+      .catch((e) => e.name !== "AbortError" && setState({ url, data: null, error: String(e.message ?? e) }))
     return () => ctl.abort()
   }, [url])
-  return { data, error }
+  const current = state && state.url === url ? state : null
+  return { data: current?.data ?? null, error: current?.error ?? null }
 }

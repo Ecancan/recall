@@ -16,3 +16,12 @@ export function Meta({ label, children, mono, className }: { label: string; chil
 export function Empty({ children }: { children: React.ReactNode }) {
   return <p className="py-6 text-center text-sm text-muted-foreground">{children}</p>
 }
+
+export function PageHeader({ title, description }: { title: string; description: React.ReactNode }) {
+  return (
+    <header className="flex flex-col gap-1">
+      <h1 className="text-lg font-medium tracking-tight">{title}</h1>
+      <p className="text-sm text-muted-foreground">{description}</p>
+    </header>
+  )
+}

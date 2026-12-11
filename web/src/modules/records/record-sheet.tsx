@@ -1,3 +1,5 @@
+import { useLocation, useNavigate, useParams } from "react-router"
+
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet"
 import { Badge } from "@/components/ui/badge"
 import { Separator } from "@/components/ui/separator"
@@ -6,10 +8,15 @@ import { dateFmt, ago, num } from "@/lib/format"
 import { useJSON } from "@/lib/api"
 import type { FullDoc } from "@/lib/types"
 
-export function DocSheet({ id, onClose }: { id: string | null; onClose: () => void }) {
-  const { data: doc, error } = useJSON<FullDoc | null>(id ? `/api/doc?id=${encodeURIComponent(id)}` : null)
+export function RecordSheet() {
+  const { id = "" } = useParams()
+  const navigate = useNavigate()
+  const location = useLocation()
+  const { data: doc, error } = useJSON<FullDoc>(`/api/doc?id=${encodeURIComponent(id)}`)
+  // Return to wherever the record was opened from; a direct link falls back to the list.
+  const close = () => (location.key !== "default" ? navigate(-1) : navigate({ pathname: "/records", search: location.search }))
   return (
-    <Sheet open={!!id} onOpenChange={(o) => !o && onClose()}>
+    <Sheet open onOpenChange={(o) => !o && close()}>
       <SheetContent className="flex w-full flex-col gap-0 overflow-hidden p-0 sm:max-w-xl">
         {doc ? (
           <>
@@ -31,6 +38,7 @@ export function DocSheet({ id, onClose }: { id: string | null; onClose: () => vo
                 <Meta label="Written" mono>{dateFmt.format(doc.created * 1000)}</Meta>
                 {doc.replaces ? <Meta label="Replaces" mono className="col-span-2">{doc.replaces}</Meta> : null}
                 {doc.status && doc.status !== "-" ? <Meta label="Status">{doc.status}</Meta> : null}
+                {doc.lang ? <Meta label="Language" mono>{doc.lang}</Meta> : null}
               </dl>
               {doc.tags && doc.tags !== "-" ? <div className="mt-4 flex flex-wrap gap-1">{doc.tags.split(",").filter(Boolean).map((t) => <Badge key={t} variant="outline" className="font-normal text-muted-foreground">{t.trim()}</Badge>)}</div> : null}
               <Separator className="my-5" />

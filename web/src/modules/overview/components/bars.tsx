@@ -1,7 +1,9 @@
+import { Link } from "react-router"
+
 import { cn } from "@/lib/utils"
 import { num } from "@/lib/format"
 
-export function Bars({ items, onPick, accent }: { items: Record<string, number>; onPick?: (k: string) => void; accent?: string }) {
+export function Bars({ items, href, accent }: { items: Record<string, number>; href?: (k: string) => string; accent?: string }) {
   const max = Math.max(1, ...Object.values(items))
   return (
     <ul className="flex flex-col gap-1">
@@ -16,7 +18,7 @@ export function Bars({ items, onPick, accent }: { items: Record<string, number>;
         const cls = "grid h-7 w-full grid-cols-[minmax(0,9rem)_1fr_3rem] items-center gap-3 rounded-md px-1 text-sm"
         return (
           <li key={k}>
-            {onPick ? <button onClick={() => onPick(k)} className={cn(cls, "transition-colors hover:bg-accent")}>{row}</button> : <div className={cls}>{row}</div>}
+            {href ? <Link to={href(k)} className={cn(cls, "transition-colors hover:bg-accent")}>{row}</Link> : <div className={cls}>{row}</div>}
           </li>
         )
       })}

@@ -17,4 +17,4 @@ export type Doc = {
   snippet?: string; score?: number; coverage?: number; head?: string
 }
 export type FullDoc = Doc & { text: string; status: string; lang: string; replaces: string | null; chunks: { n: number; head: string; chars: number }[] }
-export type View = "overview" | "records" | "queries"
+

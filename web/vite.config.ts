@@ -5,7 +5,7 @@ import { defineConfig } from 'vite'
 
 export default defineConfig({
   plugins: [react(), tailwindcss()],
-  base: './',
+  base: '/',
   resolve: { alias: { '@': path.resolve(__dirname, './src') } },
   build: { outDir: '../src/recall/web_dist', emptyOutDir: true },
   server: { proxy: { '/api': 'http://127.0.0.1:8765' } },
