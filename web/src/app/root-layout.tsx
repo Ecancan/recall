@@ -9,6 +9,7 @@ import type { Overview } from "@/lib/types"
 import { cn } from "@/lib/utils"
 import { NAV } from "@/modules/shell/nav"
 import { Sidebar } from "@/modules/shell/sidebar"
+import { ThemeSwitch } from "@/modules/shell/theme-switch"
 import type { OverviewContext } from "./use-overview"
 
 export function RootLayout() {
@@ -50,7 +51,7 @@ function TopBar() {
   }, [])
 
   return (
-    <header className="sticky top-0 z-10 flex h-14 items-center gap-3 border-b bg-background/95 px-4 backdrop-blur md:px-6">
+    <header className="sticky top-0 z-10 flex min-h-14 flex-wrap items-center gap-x-3 gap-y-2 border-b py-2 sm:flex-nowrap bg-background/95 px-4 backdrop-blur md:px-6">
       <nav className="flex gap-1 lg:hidden" aria-label="Sections">
         {NAV.map((n) => (
           <NavLink key={n.to} to={n.to} end={n.end} className={({ isActive }) => cn("rounded-md px-2 py-1 text-sm transition-colors hover:bg-accent", isActive ? "bg-accent text-foreground" : "text-muted-foreground")}>
@@ -60,6 +61,7 @@ function TopBar() {
       </nav>
       {/* keyed so the box resets whenever the URL query changes */}
       <SearchForm key={urlQ} initial={urlQ} inputRef={input} onSearch={(q) => navigate(`/records${q ? `?${new URLSearchParams({ q })}` : ""}`)} />
+      <ThemeSwitch />
     </header>
   )
 }
@@ -69,7 +71,7 @@ function SearchForm({ initial, inputRef, onSearch }: { initial: string; inputRef
   return (
     <form
       role="search"
-      className="relative ml-auto w-full max-w-sm min-w-32"
+      className="relative order-last w-full sm:order-none sm:ml-auto sm:max-w-sm"
       onSubmit={(e) => {
         e.preventDefault()
         onSearch(q.trim())
