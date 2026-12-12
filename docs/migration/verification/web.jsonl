@@ -1,0 +1,6 @@
+{"name": "overview", "method": "GET", "path": "/api/overview"}
+{"name": "docs", "method": "GET", "path": "/api/docs"}
+{"name": "docs-q", "method": "GET", "path": "/api/docs?q=topic-3"}
+{"name": "docs-kind", "method": "GET", "path": "/api/docs?kind=note&project=other"}
+{"name": "doc-missing", "method": "GET", "path": "/api/doc?id=nope"}
+{"name": "post", "method": "POST", "path": "/api/docs", "body": "x"}

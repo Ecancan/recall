@@ -1,0 +1,44 @@
+[
+  {
+    "id": "note:ed622fa3868c",
+    "score": 0.0,
+    "coverage": 1.0,
+    "title": "fixture title 0",
+    "head": "",
+    "text": "fixture fact 0 about topic-0",
+    "source": "cli",
+    "kind": "note",
+    "project": "other",
+    "tool": "",
+    "doc_tokens": 8,
+    "uses": 0
+  },
+  {
+    "id": "note:37295288fec5",
+    "score": 0.0,
+    "coverage": 1.0,
+    "title": "fixture title 10",
+    "head": "",
+    "text": "fixture fact 10 about topic-0",
+    "source": "cli",
+    "kind": "note",
+    "project": "bench",
+    "tool": "",
+    "doc_tokens": 8,
+    "uses": 0
+  },
+  {
+    "id": "note:cf96cf73fc2b",
+    "score": 0.0,
+    "coverage": 1.0,
+    "title": "fixture title 11",
+    "head": "",
+    "text": "fixture fact 11 about topic-1",
+    "source": "cli",
+    "kind": "note",
+    "project": "bench",
+    "tool": "",
+    "doc_tokens": 8,
+    "uses": 0
+  }
+]

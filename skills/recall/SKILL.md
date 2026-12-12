@@ -152,9 +152,9 @@ text: "On 2026-12-06 user shared the Salon TV config Excel: https://docs.google.
 Example save (decision):
 
 ```
-title: Chose python -m over bash wrapper for launchd unit
+title: Chose recall binary over shell wrapper for launchd unit
 kind: decision
-text: "As of 2026-12-06, decided the launchd/systemd unit calls python -m recall directly instead of the bash wrapper, because launchd TCC blocks the wrapper's cd into ~/Documents. Rejected: keeping the wrapper (silent TCC failure)."
+text: "As of 2026-12-06, decided the launchd/systemd unit calls the recall binary directly (~/.local/bin/recall serve) instead of a shell wrapper, because launchd TCC blocks the wrapper's cd into ~/Documents. Rejected: keeping the wrapper (silent TCC failure)."
 ```
 
 ## Retrieval playbook for vague questions
@@ -184,8 +184,15 @@ Each memory carries a `uses` counter that measures how often it was **actually r
 ## Setup (if Recall is not wired yet)
 
 - **One central server, no local ones.** Every agent connects over MCP (streamable HTTP) to `https://agent-services.tail9917a4.ts.net:8443/mcp` with a bearer token from its own secret store (tailnet only). Web UI: `https://agent-services.tail9917a4.ts.net:8444`.
-- On client machines never run `recall mcp`, `recall serve`, `recall install` or the `recall` CLI: they create or use a separate local database. Where this skill shows a CLI command, call the matching MCP tool (`recall_save`, `recall_search`, ...).
+- On client machines never run `recall serve`, a plain `recall mcp`, `recall install` without `--remote`, or data commands of the `recall` CLI (`save`, `search`, ...): they create or use a separate local database. Where this skill shows a CLI command, call the matching MCP tool (`recall_save`, `recall_search`, ...).
 - If the MCP tools are unavailable, say so. Do not fall back to a local store.
+- **Skill loaded ≠ tools available ≠ tools used.** Loading this skill only gives instructions; the `recall_*` tools come from a separate MCP registration in *this* client. Check the actual tool list before claiming Recall works. When they are missing, say which layer you verified and which you did not, instead of a vague "not accessible": (1) server up and auth works (`/mcp` without token → `401`), (2) this client has the MCP registered and `Connected`, (3) the tools appear in this session's tool list, (4) a save/search round-trip succeeds, (5) the agent actually follows the note-taker rules in a real session. Each layer passing does not prove the next one.
+- **Each client owns its own connection.** A proxied/worker agent does not inherit its supervisor's MCP tools: Codex-style workers get tools passed from the supervisor's request, Claude Code workers need their own user-scope MCP entry plus tool permissions. A host that cannot reach its own tailnet name should use the loopback MCP port instead.
+- **Central install vs. local install:** `recall install` without `--remote` targets a local store. For agents joining the central memory use `recall install <harness|all> --remote ...` (below) or register only the remote MCP URL + this skill by hand; keep existing client config, and never echo the token.
+- **One-step client setup:** `recall install all --remote https://agent-services.tail9917a4.ts.net:8443/mcp --token-file ~/.config/recall/mcp.token` wires every harness to the central server through the built-in stdio bridge (`recall mcp --remote URL --token-file FILE`). It never creates a local database and keeps the token only in its file. This is the only `recall install` form allowed on a client.
+- **Check the install:** `recall --version` (Recall is a single Rust binary, v0.5.0+), then `recall doctor` — it reports health and any leftover references to the old Python version.
+- **Upgrade:** `recall upgrade` (or `recall upgrade --check` to only look). It downloads the release, verifies the checksum and runs `recall migrate --apply` afterwards.
+- **Legacy Python install** (doctor mentions it, or harness configs still call the old Python entry point): run `recall migrate` to see the dry-run plan, then `recall migrate --apply`. It rewrites harness configs to the binary (keeping local vs remote mode), leaves a `.recall-bak` copy of every edited file, and backs up the database before any schema change. On servers use `sudo recall migrate --system --apply`. Details: `docs/MIGRATION.md` in the Recall repo.
 
 ## Session-end sweep
 

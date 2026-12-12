@@ -1,0 +1,16 @@
+# Install: sudo cp deploy/recall-web.service /etc/systemd/system/ && sudo systemctl daemon-reload && sudo systemctl enable --now recall-web.service
+[Unit]
+Description=Recall web UI (Rust, loopback, proxied over tailnet)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=hermes
+Environment=RECALL_HOME=/var/lib/recall
+ExecStart=/usr/local/bin/recall serve --port 8765
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

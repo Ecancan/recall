@@ -1,0 +1,2 @@
+  6.61  db decision                               Decision: the database is SQLite because we want zero dependencies.
+        decision:f65cbb784234

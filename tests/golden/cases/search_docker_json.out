@@ -1,0 +1,16 @@
+[
+  {
+    "id": "howto:47304f797776",
+    "score": 8.0615,
+    "coverage": 1.0,
+    "title": "deploy adimlari",
+    "head": "",
+    "text": "Deploy: önce testleri çalıştır, sonra docker build yap ve registry'ye push et.",
+    "source": "cli",
+    "kind": "howto",
+    "project": "bench",
+    "tool": "",
+    "doc_tokens": 22,
+    "uses": 0
+  }
+]

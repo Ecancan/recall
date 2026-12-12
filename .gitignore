@@ -1,11 +1,6 @@
-__pycache__/
-*.pyc
-*.egg-info/
-build/
-dist/
-src/recall/web_dist/
+/target/
+/app-cases/
 .env
-.venv/
 .vscode/
 *.db
 *.sqlite

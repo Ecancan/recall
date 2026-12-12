@@ -1,0 +1,19 @@
+{"name": "save-new", "args": ["save", "rust port parity fact for the record", "--project", "verify", "--title", "parity fact"]}
+{"name": "save-dup", "args": ["save", "fixture fact 3 about topic-3", "--project", "bench"]}
+{"name": "save-empty", "args": ["save", "   "]}
+{"name": "save-kind", "args": ["save", "decided to ship one binary", "--kind", "decision", "--project", "verify"]}
+{"name": "search", "args": ["search", "fixture topic-7", "-n", "3"]}
+{"name": "search-json", "args": ["search", "fixture topic-2", "-n", "2", "--json"]}
+{"name": "search-typo", "args": ["search", "fixtrue topc", "-n", "2"]}
+{"name": "search-miss", "args": ["search", "zzzqqq nothing here"]}
+{"name": "search-project", "args": ["search", "fixture", "--project", "other", "-n", "2"]}
+{"name": "context", "args": ["context", "fixture topic-5", "--budget", "80"]}
+{"name": "context-miss", "args": ["context", "completely unrelated quantum"]}
+{"name": "show-title", "args": ["show", "fixture title 4"]}
+{"name": "show-missing", "args": ["show", "no-such-id"]}
+{"name": "correct", "args": ["correct", "fixture title 6", "corrected fixture fact six"]}
+{"name": "forget", "args": ["forget", "fixture title 7"]}
+{"name": "forget-missing", "args": ["forget", "no-such-id"]}
+{"name": "clean-dry", "args": ["clean", "--days", "0"]}
+{"name": "tools", "args": ["tools"]}
+{"name": "export", "args": ["export"]}

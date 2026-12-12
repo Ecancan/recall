@@ -1,0 +1,2 @@
+Recall:
+- db decision: Decision: the database is SQLite because we want zero dependencies.

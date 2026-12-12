@@ -1,0 +1,4 @@
+# golden outputs are byte-exact specs: never convert line endings
+tests/golden/** -text
+*.db binary
+*.sh text eol=lf
