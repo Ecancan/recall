@@ -21,7 +21,7 @@ fn normalize(s: &str) -> String {
         (r"\b1[0-9]{9}(\.[0-9]+)?\b", "<TS>"),
         (r"\b[0-9]+[mhd] ago\b", "<AGO>"),
     ];
-    let mut s = s.to_string();
+    let mut s = s.replace("\r\n", "\n");
     for (re, rep) in rules {
         s = Regex::new(re).unwrap().replace_all(&s, *rep).into_owned();
     }
