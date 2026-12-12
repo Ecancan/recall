@@ -228,22 +228,11 @@ fn kill_tree(pid: u32) {
 }
 
 const SNIPPET: &str = r###"## Shared memory (Recall)
-Before answering questions about past work, decisions, setup or people, run:
-`recall context "<short question>"` and use the result. Save durable facts with
-`recall save "<fact>" --project <name>`. Fix wrong memories with `recall correct <id> "<new text>"`.
-If the harness exposes MCP tools, prefer `recall_context` / `recall_search` / `recall_save` over the CLI.
-
-When to save proactively (do not wait to be asked): save a decision or its rationale, an artifact/link (Excel, Figma, doc, ticket, PR, file path) with the bare URL/path, a repeated error with its exact text, concrete IDs/ports/hostnames, and user preferences — each as ONE self-contained memory (specific names, no pronouns, absolute date, exact strings, outcome not request; never secrets — say where a credential lives, not its value). One-line self-check: "Will someone want this in a future session where the details are gone?" If yes, save it and tell the user in one line what you saved. Do not save transient status, raw tool dumps, content you just read from Recall, or secrets.
-When to retrieve: whenever the user's words imply prior work ("before", "last time", "the excel", "that decision"), call `recall_context`/`recall_search` FIRST; try 2-4 keyword variants (synonyms, TR/EN) before concluding not found, and never fabricate a link or decision.
-Full protocol: the `recall` skill (SKILL.md in this repo under skills/recall/, also installed to ~/.hermes/skills/recall/ for Hermes).
-
-Popularity & cleaning: every real retrieval (`get` / delivered `context` hit) increments that memory's `uses` counter; saves never count as uses. Memories with many uses are the important, reused ones — `recall stats` shows top-used and never-used counts. Memories that were saved but never retrieved again are cleaned with `recall clean` (dry-run by default; `--execute` deletes, default: >90 days old AND zero uses; vault `file` docs and superseded history are never deleted). Run it periodically so the store stays valuable, not bloated.
+Recall is available via MCP (`recall_context`, `recall_search`, `recall_save`) or CLI. Use the `recall` skill (installed at ~/.hermes/skills/recall/) per its description - load it only when the task needs prior-work recall, a durable decision/change/QA record, or Recall maintenance.
 "###;
 
 const REMOTE_SNIPPET: &str = r###"## Shared memory (Recall)
-This machine uses the central Recall MCP server (tools `recall_context`, `recall_search`, `recall_get`, `recall_recent`, `recall_save`, `recall_stats`). Do not run a local `recall` store, `recall serve` or `recall mcp` without --remote here.
-Before answering questions about past work, decisions, setup or people, call `recall_context` / `recall_search` first (2-4 keyword variants, TR/EN) and never fabricate a link or decision. Save durable facts (decisions, artifacts/links, exact errors, IDs/ports, preferences) with `recall_save` as one self-contained memory each; never save secrets.
-Full protocol: the `recall` skill (skills/recall/SKILL.md, installed next to this file).
+This machine uses the central Recall MCP server (`recall_context`, `recall_search`, `recall_get`, `recall_recent`, `recall_save`, `recall_stats`). Do not run a local store, `recall serve` or `recall mcp` without --remote here. Use the `recall` skill (installed at ~/.hermes/skills/recall/) per its description - load it only when the task needs prior-work recall, a durable decision/change/QA record, or Recall maintenance.
 "###;
 
 pub(crate) const SKILL: &str = include_str!("../skills/recall/SKILL.md");
