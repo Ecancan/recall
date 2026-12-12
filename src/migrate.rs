@@ -456,10 +456,21 @@ fn legacy_exec_args(cmd: &str, exe: &str) -> Option<String> {
 
 const DEFAULT_REPO: &str = "Ecancan/recall";
 
+/// Latest release tag. Uses the github.com redirect (`/releases/latest` -> `/releases/tag/vX`),
+/// which has no API rate limit; falls back to the REST API (GITHUB_TOKEN honoured).
 fn latest_tag(repo: &str) -> Res<String> {
-    let url = format!("https://api.github.com/repos/{repo}/releases/latest");
-    let mut resp = ureq::get(&url).header("User-Agent", concat!("recall/", env!("CARGO_PKG_VERSION")))
-        .header("Accept", "application/vnd.github+json").call()?;
+    let agent: ureq::Agent = ureq::Agent::config_builder().max_redirects(0).http_status_as_error(false).build().into();
+    let ua = concat!("recall/", env!("CARGO_PKG_VERSION"));
+    if let Ok(resp) = agent.get(&format!("https://github.com/{repo}/releases/latest")).header("User-Agent", ua).call() {
+        if let Some(tag) = resp.headers().get("location").and_then(|l| l.to_str().ok())
+            .and_then(|l| l.rsplit_once("/tag/").map(|(_, t)| t.to_string())).filter(|t| !t.is_empty()) {
+            return Ok(tag);
+        }
+    }
+    let mut req = ureq::get(&format!("https://api.github.com/repos/{repo}/releases/latest"))
+        .header("User-Agent", ua).header("Accept", "application/vnd.github+json");
+    if let Ok(tok) = env::var("GITHUB_TOKEN") { req = req.header("Authorization", &format!("Bearer {tok}")); }
+    let mut resp = req.call().map_err(|e| format!("cannot look up the latest release ({e}); pass --version vX.Y.Z"))?;
     let v: Value = serde_json::from_str(&resp.body_mut().read_to_string()?)?;
     v["tag_name"].as_str().map(str::to_owned).ok_or_else(|| "no published release found".into())
 }
