@@ -581,7 +581,8 @@ impl Store {
             bump(&mut stats, state);
         }
         let ids: Vec<String> = if prune {
-            let prefix = format!("file:{}/", root.display().to_string().trim_end_matches('/'));
+            let sep = std::path::MAIN_SEPARATOR;
+            let prefix = format!("file:{}{sep}", root.display().to_string().trim_end_matches(sep));
             let mut st = self.db.prepare("SELECT id FROM docs WHERE kind='file' AND substr(id,1,length(?1))=?1")?;
             let rows = st.query_map([prefix], |r| r.get(0))?.collect::<Result<_, _>>()?;
             rows
