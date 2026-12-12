@@ -18,6 +18,7 @@ fn normalize(s: &str) -> String {
         // ranking includes a freshness factor (age of the note vs now), so absolute
         // scores drift with wall-clock time; order and every other field stay exact
         (r#""score": [0-9.]+"#, r#""score": <SCORE>"#),
+        (r"(?m)^( *)[0-9]+\.[0-9]{2}(  )", "$1<SCORE>$2"),
         (r"\b1[0-9]{9}(\.[0-9]+)?\b", "<TS>"),
         (r"\b[0-9]+[mhd] ago\b", "<AGO>"),
     ];
