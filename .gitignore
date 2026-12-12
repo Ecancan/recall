@@ -3,7 +3,8 @@ __pycache__/
 *.egg-info/
 build/
 dist/
-src/recall/web_dist/
+/rust/target/
+/rust/app-cases/
 .env
 .venv/
 .vscode/

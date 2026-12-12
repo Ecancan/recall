@@ -1,0 +1,38 @@
+name: rust
+on:
+  push:
+    branches: [main, feat/rust-port]
+  pull_request:
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: rust
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Build web dashboard (embedded into the binary)
+        working-directory: web
+        run: npm ci && npm run build
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+      - run: cargo test --locked
+      - run: cargo build --release --locked
+      - name: Smoke test the binary
+        shell: bash
+        run: |
+          exe=target/release/recall; [ -f "$exe.exe" ] && exe="$exe.exe"
+          export RECALL_HOME="$RUNNER_TEMP/recall-home"
+          "$exe" --version
+          "$exe" save "ci smoke fact about rust port" --project ci
+          "$exe" search "smoke rust" | grep -q "ci smoke"
+          HOME="$RUNNER_TEMP/fake-home" USERPROFILE="$RUNNER_TEMP/fake-home" "$exe" install codex --remote https://example.invalid/mcp

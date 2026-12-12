@@ -1,0 +1,31 @@
+[package]
+name = "recall"
+version = "0.4.0"
+edition = "2021"
+description = "Shared local memory for every AI tool"
+build = "build.rs"
+repository = "https://github.com/Ecancan/recall"
+
+[dependencies]
+clap = { version = "4", features = ["derive", "env"] }
+ureq = { version = "3", default-features = false, features = ["rustls"] }
+axum = { version = "0.7", default-features = false, features = ["http1", "tokio", "query"] }
+tokio = { version = "1", features = ["rt", "macros", "net", "signal", "fs", "sync"] }
+rusqlite = { version = "0.32", features = ["bundled"] }
+serde = "1"
+serde_json = { version = "1", features = ["preserve_order"] }
+shlex = "2"
+sha1 = "0.10"
+regex = "1"
+fancy-regex = "0.14"
+unicode-normalization = "0.1"
+mime_guess = "2"
+percent-encoding = "2"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 4

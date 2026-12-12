@@ -1,0 +1,94 @@
+name: release
+# Push a tag like v0.4.0 -> prebuilt `recall` binaries for every OS + SHA256SUMS.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  web:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - working-directory: web
+        run: npm ci && npm run build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: web-dist
+          path: web/dist
+  build:
+    needs: web
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: x86_64-unknown-linux-musl,  os: ubuntu-latest,  cross: true }
+          - { target: aarch64-unknown-linux-musl, os: ubuntu-latest,  cross: true }
+          - { target: x86_64-apple-darwin,        os: macos-latest }
+          - { target: aarch64-apple-darwin,       os: macos-latest }
+          - { target: x86_64-pc-windows-msvc,     os: windows-latest }
+          - { target: aarch64-pc-windows-msvc,    os: windows-latest }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: web-dist
+          path: web/dist
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - name: Install cross
+        if: matrix.cross
+        run: cargo install cross --locked
+      - name: Build
+        shell: bash
+        working-directory: rust
+        run: |
+          if [ "${{ matrix.cross }}" = "true" ]; then
+            cross build --release --locked --target ${{ matrix.target }}
+          else
+            cargo build --release --locked --target ${{ matrix.target }}
+          fi
+      - name: Package
+        shell: bash
+        run: |
+          name=recall-${{ matrix.target }}
+          mkdir -p dist/$name
+          bin=rust/target/${{ matrix.target }}/release/recall
+          if [ -f "$bin.exe" ]; then cp "$bin.exe" dist/$name/; else cp "$bin" dist/$name/; fi
+          cp README.md dist/$name/
+          cd dist
+          if [[ "${{ matrix.target }}" == *windows* ]]; then
+            7z a -tzip $name.zip $name >/dev/null
+          else
+            tar czf $name.tar.gz $name
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: recall-${{ matrix.target }}
+          path: dist/recall-${{ matrix.target }}.*
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          pattern: recall-*
+          merge-multiple: true
+      - name: Checksums
+        working-directory: artifacts
+        run: sha256sum recall-* > SHA256SUMS && cat SHA256SUMS
+      - name: Publish GitHub release
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" artifacts/* install/install.sh install/install.ps1 \
+            --repo "$GITHUB_REPOSITORY" --title "Recall $GITHUB_REF_NAME" --generate-notes

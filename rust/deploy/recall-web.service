@@ -1,0 +1,17 @@
+# Draft: replaces /etc/systemd/system/recall-web.service (not installed)
+[Unit]
+Description=Recall web UI (Rust, loopback, proxied over tailnet)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=hermes
+Environment=RECALL_HOME=/var/lib/recall
+Environment=RECALL_WEB_DIST=/usr/local/share/recall/web
+ExecStart=/usr/local/bin/recall serve --port 8765
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

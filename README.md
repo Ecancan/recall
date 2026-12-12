@@ -94,31 +94,63 @@ web UI (`recall serve`, default `http://127.0.0.1:8765`).
 - **Register any CLI as a tool** — `recall add-tool NAME 'cmd {prompt}'` /
   `recall run NAME "…"`: injects context, runs the command, saves the result back.
 - **Web UI** — `recall serve --port 8765` (local dashboard; build it once, see [Web UI](#web-ui)).
-- **Zero external dependencies** — stdlib Python ≥ 3.12 only. No pip installs needed.
+- **Zero runtime dependencies** — a single static-ish Rust binary (SQLite and the web UI are built in).
 
 ## Installation
 
+Recall ships as **one self-contained binary** (Rust; web dashboard embedded, SQLite
+bundled) for macOS, Linux and Windows on x86_64 and arm64. No Python, no Node, no root.
+
 ```bash
-# Clone
-git clone https://github.com/Ecancan/recall.git
-cd recall
-
-# Run in place (no pip needed)
-PYTHONPATH=src python3 -m recall --help
-# or install the entry point:
-pip install -e .
-
-# (Optional) Wire Recall into your agents + (optional) autostart service
-recall install claude
-recall install hermes
-recall install opencode
-recall install codex
-recall install all            # every supported agent at once
+# macOS / Linux
+curl -fsSL https://github.com/Ecancan/recall/releases/latest/download/install.sh | sh
 ```
 
-`recall install all` adds the hook/snippet **and** MCP registration to each
-harness and installs a local autostart service (launchd on macOS, systemd
-user service on Linux — auto-detected). Skip the service with `--no-service`.
+```powershell
+# Windows
+irm https://github.com/Ecancan/recall/releases/latest/download/install.ps1 | iex
+```
+
+The installer picks the right build, verifies it against `SHA256SUMS`, and puts
+`recall` in `~/.local/bin` (Windows: `%LOCALAPPDATA%\Programs\recall`, added to PATH).
+Without a matching release it falls back to `cargo install` from source.
+
+### Wire every agent harness in one step
+
+```bash
+# Central server (recommended for several machines/agents): no local database is created
+curl -fsSL https://github.com/Ecancan/recall/releases/latest/download/install.sh | \
+  sh -s -- --remote https://your-host:8443/mcp --token-file ~/.config/recall/mcp.token
+
+# Local store on this machine only
+curl -fsSL https://github.com/Ecancan/recall/releases/latest/download/install.sh | sh -s -- --local
+```
+
+Same thing after install:
+
+```bash
+recall install all                                    # local store + hooks + autostart web UI
+recall install all --remote https://host:8443/mcp --token-file ~/.config/recall/mcp.token
+recall install claude|codex|hermes|opencode [--remote URL] [--remove]
+```
+
+`--remote` registers Recall's built-in stdio→HTTP bridge (`recall mcp --remote URL
+--token-file FILE`) in Claude Code, Codex, Hermes and OpenCode, installs the
+`recall` skill and an AGENTS.md snippet for each, and removes local Claude hooks.
+The token stays in its file; it is never written into harness configs.
+
+### Build from source
+
+```bash
+git clone https://github.com/Ecancan/recall.git && cd recall
+(cd web && npm ci && npm run build)          # optional: embeds the dashboard
+cargo build --release --manifest-path rust/Cargo.toml
+./rust/target/release/recall --help
+```
+
+Release binaries are produced by `.github/workflows/release.yml` on every `v*` tag.
+The legacy Python implementation in `src/recall/` is kept only as the parity
+reference until the Rust cutover is complete.
 
 ## Quick start
 

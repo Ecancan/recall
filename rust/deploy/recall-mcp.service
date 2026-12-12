@@ -1,0 +1,16 @@
+# Draft: replaces /etc/systemd/system/recall-mcp.service (not installed)
+[Unit]
+Description=Recall MCP server (streamable HTTP, Rust)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=hermes
+Environment=RECALL_HOME=/var/lib/recall
+ExecStart=/usr/local/bin/recall mcp --http --host 127.0.0.1 --port 8767 --token-file /etc/recall/mcp.token
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
