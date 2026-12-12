@@ -8,7 +8,6 @@ Wants=network-online.target
 Type=simple
 User=hermes
 Environment=RECALL_HOME=/var/lib/recall
-Environment=RECALL_WEB_DIST=/usr/local/share/recall/web
 ExecStart=/usr/local/bin/recall serve --port 8765
 Restart=always
 RestartSec=5
