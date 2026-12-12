@@ -47,7 +47,6 @@ jobs:
         run: cargo install cross --locked
       - name: Build
         shell: bash
-        working-directory: rust
         run: |
           if [ "${{ matrix.cross }}" = "true" ]; then
             cross build --release --locked --target ${{ matrix.target }}
@@ -59,7 +58,7 @@ jobs:
         run: |
           name=recall-${{ matrix.target }}
           mkdir -p dist/$name
-          bin=rust/target/${{ matrix.target }}/release/recall
+          bin=target/${{ matrix.target }}/release/recall
           if [ -f "$bin.exe" ]; then cp "$bin.exe" dist/$name/; else cp "$bin" dist/$name/; fi
           cp README.md dist/$name/
           cd dist

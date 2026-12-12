@@ -2,6 +2,7 @@
 #   irm https://github.com/Ecancan/recall/releases/latest/download/install.ps1 | iex
 #   # central MCP server for every harness:
 #   & ([scriptblock]::Create((irm .../install.ps1))) -Remote https://host:8443/mcp -TokenFile $HOME\.config\recall\mcp.token
+#   # upgrade later with: recall upgrade
 param(
   [string]$Remote = "",
   [string]$TokenFile = "",
@@ -28,7 +29,12 @@ try {
   if ($want -ne $got) { throw "checksum mismatch for $asset" }
   Expand-Archive "$tmp\$asset" -DestinationPath $tmp -Force
   New-Item -ItemType Directory -Force -Path $Dir | Out-Null
-  Copy-Item "$tmp\recall-$target\recall.exe" (Join-Path $Dir "recall.exe") -Force
+  $dest = Join-Path $Dir "recall.exe"
+  # A running recall.exe (e.g. an MCP server, or `recall upgrade` itself) cannot be overwritten,
+  # but it can be renamed; the old file is removed on the next install.
+  Remove-Item "$dest.old" -Force -ErrorAction SilentlyContinue
+  if (Test-Path $dest) { Move-Item $dest "$dest.old" -Force }
+  Copy-Item "$tmp\recall-$target\recall.exe" $dest -Force
 } finally { Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue }
 $bin = Join-Path $Dir "recall.exe"
 Write-Host "recall-install: installed $(& $bin --version) -> $bin"
@@ -37,6 +43,8 @@ if (($userPath -split ";") -notcontains $Dir) {
   [Environment]::SetEnvironmentVariable("Path", "$userPath;$Dir", "User")
   Write-Host "recall-install: added $Dir to your user PATH (open a new terminal)"
 }
+& $bin migrate --apply
+if ($LASTEXITCODE -ne 0) { Write-Host "recall-install: migrate reported problems (see above); backups are in ~\.recall\backups" }
 if ($Remote) {
   $a = @("install", "all", "--remote", $Remote)
   if ($TokenFile) { $a += @("--token-file", $TokenFile) }

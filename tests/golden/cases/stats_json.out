@@ -1,0 +1,67 @@
+{
+  "docs": 35,
+  "retired": 0,
+  "chunks": 35,
+  "by_kind": {
+    "config": 1,
+    "decision": 1,
+    "howto": 1,
+    "note": 32
+  },
+  "by_tool": {
+    "-": 35
+  },
+  "searches": 0,
+  "search_cache_hits": 0,
+  "search_avg_ms": 0,
+  "contexts": 0,
+  "tokens_delivered": 0,
+  "tokens_if_full_notes": 0,
+  "tokens_saved": 0,
+  "saved_percent": 0.0,
+  "db_mb": 0.09,
+  "never_used": 35,
+  "used_once_plus": 0,
+  "top_used": [
+    {
+      "id": "note:36d915000ab9",
+      "title": "toplanti",
+      "kind": "note",
+      "project": "is",
+      "uses": 0,
+      "last_used": null
+    },
+    {
+      "id": "note:e9cdf8db9d50",
+      "title": "n8n daily report",
+      "kind": "note",
+      "project": "other",
+      "uses": 0,
+      "last_used": null
+    },
+    {
+      "id": "decision:f65cbb784234",
+      "title": "db decision",
+      "kind": "decision",
+      "project": "bench",
+      "uses": 0,
+      "last_used": null
+    },
+    {
+      "id": "howto:47304f797776",
+      "title": "deploy adimlari",
+      "kind": "howto",
+      "project": "bench",
+      "uses": 0,
+      "last_used": null
+    },
+    {
+      "id": "config:ff09cce623e7",
+      "title": "mutfak isiklari",
+      "kind": "config",
+      "project": "ev",
+      "uses": 0,
+      "last_used": null
+    }
+  ]
+}

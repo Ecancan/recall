@@ -6,6 +6,7 @@
 #   curl -fsSL .../install.sh | sh -s -- --remote https://host:8443/mcp --token-file ~/.config/recall/mcp.token
 #   # or wire them to a local store:
 #   curl -fsSL .../install.sh | sh -s -- --local
+#   # upgrade later with: recall upgrade
 #
 # Env: RECALL_VERSION (tag, default latest), RECALL_INSTALL_DIR (default ~/.local/bin),
 #      RECALL_REPO (default Ecancan/recall), RECALL_BASE_URL (mirror with the release assets).
@@ -74,7 +75,9 @@ install_release() {
 install_source() {
   have cargo || die "no prebuilt release found and cargo is not installed (https://rustup.rs)"
   say "building from source with cargo (web UI not embedded; use 'recall serve --dist')"
-  cargo install --locked --git "https://github.com/$REPO" --root "$(dirname "$DIR")" recall
+  root=$(mktemp -d)
+  cargo install --locked --git "https://github.com/$REPO" --root "$root" recall
+  mkdir -p "$DIR"; mv -f "$root/bin/recall" "$DIR/recall"; rm -rf "$root"
 }
 
 if [ "$FROM_SOURCE" = 1 ]; then install_source
@@ -85,6 +88,10 @@ BIN="$DIR/recall"
 [ -x "$BIN" ] || die "install failed: $BIN missing"
 say "installed $("$BIN" --version) -> $BIN"
 case ":$PATH:" in *":$DIR:"*) ;; *) say "add to PATH: export PATH=\"$DIR:\$PATH\"" ;; esac
+
+# Convert a legacy Python install (configs, hooks, units, PATH entry points) and
+# upgrade the store; safe to run on every install/upgrade (idempotent, keeps backups).
+"$BIN" migrate --apply || say "migrate reported problems (see above); nothing was lost, backups are in ~/.recall/backups"
 
 case "$WIRE" in
   remote)

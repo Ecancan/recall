@@ -10,7 +10,7 @@ that answer the question, and cut prompt tokens **92–95 %** versus pasting who
 > Claude Code, Codex, Hermes & OpenCode. Local-first memory, FTS5 vector search,
 > Web UI. Privacy-first: SQLite DB, no cloud, no network calls.
 
-Zero external dependencies · stdlib-only Python ≥ 3.12 · no cloud, no network calls
+One self-contained Rust binary (macOS · Linux · Windows, x86_64 + arm64) · no cloud, no network calls
 during search/context delivery · secrets redacted before storage.
 
 **Contents**
@@ -22,14 +22,15 @@ during search/context delivery · secrets redacted before storage.
 - [Quick start](#quick-start)
 - [Hook integration — Claude Code, Hermes, OpenCode, Codex](#hook-integration--claude-code-hermes-opencode-codex)
 - [Commands](#commands)
-- [Python API](#python-api)
 - [Web UI](#web-ui)
 - [Architecture & flow](#architecture--flow)
 - [Data location](#data-location)
+- [Upgrading](#upgrading)
+- [Migrating from the Python version](#migrating-from-the-python-version)
 - [Token budgeting](#token-budgeting)
 - [Privacy](#privacy)
 - [Performance](#performance)
-- [Tests](#tests)
+- [Development](#development)
 - [Future](#future)
 - [FAQ](#faq)
 
@@ -87,7 +88,7 @@ web UI (`recall serve`, default `http://127.0.0.1:8765`).
   MCP registration in one command.
 - **MCP server** — `recall mcp` (stdio, JSON-RPC 2.0): `recall_search`,
   `recall_context`, `recall_get`, `recall_recent`, `recall_save`,
-  `recall_index`, `recall_stats`. Add `--http` to serve the same tools over
+  `recall_index`, `recall_stats`, `recall_clean`. Add `--http` to serve the same tools over
   Streamable HTTP so several machines/harnesses share one central memory
   (bind it to loopback or a private tailnet address). When MCP is unavailable
   in a harness, the CLI falls back to the same DB with identical results.
@@ -99,7 +100,7 @@ web UI (`recall serve`, default `http://127.0.0.1:8765`).
 ## Installation
 
 Recall ships as **one self-contained binary** (Rust; web dashboard embedded, SQLite
-bundled) for macOS, Linux and Windows on x86_64 and arm64. No Python, no Node, no root.
+bundled) for macOS, Linux and Windows on x86_64 and arm64. No runtime, no Node, no root.
 
 ```bash
 # macOS / Linux
@@ -113,7 +114,18 @@ irm https://github.com/Ecancan/recall/releases/latest/download/install.ps1 | iex
 
 The installer picks the right build, verifies it against `SHA256SUMS`, and puts
 `recall` in `~/.local/bin` (Windows: `%LOCALAPPDATA%\Programs\recall`, added to PATH).
-Without a matching release it falls back to `cargo install` from source.
+Without a matching release asset it falls back to
+`cargo install --git https://github.com/Ecancan/recall recall`.
+
+Installer options (macOS/Linux, after `sh -s --`): `--remote URL --token-file FILE`,
+`--local`, `--dir DIR`, `--version vX.Y.Z`, `--from-source`. Environment:
+`RECALL_VERSION`, `RECALL_INSTALL_DIR` (default `~/.local/bin`), `RECALL_REPO`,
+`RECALL_BASE_URL`. Windows parameters: `-Remote`, `-TokenFile`, `-Local`, `-Version`,
+`-Dir`.
+
+Both installers **always run `recall migrate --apply`** after installing, so a machine
+that still had the old Python Recall is converted automatically (see
+[Migrating from the Python version](#migrating-from-the-python-version)).
 
 ### Wire every agent harness in one step
 
@@ -129,10 +141,15 @@ curl -fsSL https://github.com/Ecancan/recall/releases/latest/download/install.sh
 Same thing after install:
 
 ```bash
-recall install all                                    # local store + hooks + autostart web UI
+recall install all                                    # local store + hooks + autostart web UI (--no-service to skip)
 recall install all --remote https://host:8443/mcp --token-file ~/.config/recall/mcp.token
 recall install claude|codex|hermes|opencode [--remote URL] [--remove]
+recall install service                                # only the autostart web UI (launchd / systemd user unit)
 ```
+
+`recall install all` sets up the local store, Claude Code hooks, MCP registration in
+Claude Code/Codex/Hermes/OpenCode, the `recall` skill, an AGENTS.md snippet and the
+autostart web UI service.
 
 `--remote` registers Recall's built-in stdio→HTTP bridge (`recall mcp --remote URL
 --token-file FILE`) in Claude Code, Codex, Hermes and OpenCode, installs the
@@ -143,14 +160,26 @@ The token stays in its file; it is never written into harness configs.
 
 ```bash
 git clone https://github.com/Ecancan/recall.git && cd recall
-(cd web && npm ci && npm run build)          # optional: embeds the dashboard
-cargo build --release --manifest-path rust/Cargo.toml
-./rust/target/release/recall --help
+(cd web && npm ci && npm run build)          # embeds the dashboard (optional)
+cargo build --release
+./target/release/recall --help
 ```
 
-Release binaries are produced by `.github/workflows/release.yml` on every `v*` tag.
-The legacy Python implementation in `src/recall/` is kept only as the parity
-reference until the Rust cutover is complete.
+Or `cargo install --git https://github.com/Ecancan/recall recall` — that build has no
+embedded UI unless `web/dist` existed at compile time; serve a built dashboard with
+`recall serve --dist DIR`.
+
+### Server deployment
+
+```bash
+recall mcp --http --host 127.0.0.1 --port 8767 --token-file /etc/recall/mcp.token
+recall serve --port 8765
+```
+
+systemd examples: [`deploy/recall-mcp.service`](deploy/recall-mcp.service) and
+[`deploy/recall-web.service`](deploy/recall-web.service) (binary at
+`/usr/local/bin/recall`, `RECALL_HOME=/var/lib/recall`, `User=hermes`). Expose them
+privately, e.g. with `tailscale serve`.
 
 ## Quick start
 
@@ -196,7 +225,7 @@ a project name), and doing nothing (zero tokens) otherwise.
 Manually invoke a hook (reads JSON on stdin):
 
 ```bash
-echo '{"prompt":"my question","cwd":"/x"}' | python3 -m recall hook claude prompt
+echo '{"prompt":"my question","cwd":"/x"}' | recall hook claude prompt
 ```
 
 Two-gate discipline (built into the bundled skill):
@@ -210,7 +239,8 @@ Two-gate discipline (built into the bundled skill):
 
 ```
 recall [--home DIR] [-V] {save,search,context,show,recent,index,correct,
-  forget,add-tool,run,tools,hook,install,stats,doctor,clean,export,serve,mcp}
+  forget,add-tool,run,tools,hook,install,stats,doctor,clean,export,serve,mcp,
+  migrate,upgrade}
 ```
 
 | Command | What it does |
@@ -226,12 +256,17 @@ recall [--home DIR] [-V] {save,search,context,show,recent,index,correct,
 | `recall add-tool NAME 'cmd {prompt}'` / `recall run NAME "…"` / `recall tools` | Register & run any CLI with memory injection |
 | `recall hook <agent> <event>` | Hook entry point (JSON on stdin) |
 | `recall install claude\|hermes\|opencode\|codex\|all [--no-service]` | Wire hooks + MCP (+ autostart service unless `--no-service`) |
+| `recall install all --remote URL --token-file FILE` | Wire every harness to a central server via the built-in stdio bridge; no local DB, removes local Claude hooks |
+| `recall install <agent> --remove` / `recall install service` | Unwire one harness / install only the autostart web UI |
 | `recall stats` | Usage, speed, token savings (from the `events` log) |
-| `recall doctor` | Health check: duplicates, stale notes, DB sanity |
+| `recall doctor` | Health check: duplicates, stale notes, DB sanity, leftover legacy (Python) references |
 | `recall clean [--days N] [--never-used] [--min-uses N] [--kind K] [--execute]` | Delete saved-but-never-used (or low-use, old) memories. **Dry-run by default**; `--execute` deletes. Never touches indexed `file` docs |
 | `recall export` | Dump all memories as JSON |
 | `recall serve [--port 8765]` | Tiny local web UI |
 | `recall mcp [--http --host H --port 8767 --token-file F]` | MCP server: stdio by default, `--http` = Streamable HTTP endpoint `/mcp` |
+| `recall mcp --remote URL --token-file F` | stdio→HTTP bridge to a central server (what `install --remote` registers) |
+| `recall migrate [--apply] [--system] [--json]` | Convert a legacy install to this binary. Dry-run plan by default |
+| `recall upgrade [--version vX.Y.Z] [--check] [--force]` | Self-update from GitHub releases (checksum verified), then `migrate --apply`; `--check` exits 10 when a newer release exists |
 
 Global options: `--home DIR` (default `~/.recall`, env `RECALL_HOME`), `-V/--version`.
 
@@ -261,26 +296,18 @@ curl -s http://127.0.0.1:8767/mcp -H "Authorization: Bearer $TOKEN" \
 - Point every harness at that URL (registered as an HTTP MCP server) and they
   all read/write the same SQLite bank on the server.
 
-## Python API
-
-```python
-from recall import Store, build_context
-
-store = Store()
-doc_id, state = store.add("The coffee machine is in the kitchen.")
-hits = store.search("coffee", limit=3)
-text, matches = build_context(store, "coffee machine location", budget=200)
-store.close()
-```
-
 ## Web UI
 
 ```bash
-(cd web && npm ci && npm run build)   # once, and after UI changes; needs Node
 recall serve                          # http://127.0.0.1:8765
 ```
 
+The dashboard (React/Vite, in `web/`) is **embedded in the binary** at compile time.
 Browse, search, and inspect the same SQLite store — no account, no network.
+
+Developing the UI: run `recall serve` and, in another shell, `cd web && npm run dev`
+— the Vite dev server proxies API calls to `127.0.0.1:8765`. `recall serve --dist DIR`
+serves a dashboard build from disk instead of the embedded one.
 
 ## Architecture & flow
 
@@ -299,7 +326,7 @@ flowchart TB
         CLI_SAVE["recall save<br/>manual facts"]
     end
 
-    subgraph RecallCore["Recall core (src/recall/)"]
+    subgraph RecallCore["Recall core (src/*.rs)"]
         INGEST["Ingestion<br/>store.index_dir / store.add"]
         PRIV["Privacy filter<br/>privacy.redact + frontmatter"]
         CHUNK["Chunking<br/>clean_md + split_chunks<br/>90-word paragraphs"]
@@ -390,7 +417,7 @@ tokens** than pasting whole notes.
 sequenceDiagram
     participant U as User
     participant A as Agent<br/>(Claude Code / Hermes / OpenCode / Codex)
-    participant R as Recall hook<br/>(python3 -m recall hook)
+    participant R as Recall hook<br/>(recall hook)
     participant S as Store<br/>(SQLite FTS5)
 
     U->>A: ask a question about past work
@@ -408,14 +435,19 @@ When nothing is relevant, Recall returns an empty string — **zero tokens spent
 
 | Module | Responsibility |
 |---|---|
-| `store.py` | SQLite schema (`docs`, `chunks`, FTS5 `fts`, `cache`, `events`, `ledger`), ingestion, search, dedupe/correct/forget |
-| `privacy.py` | Secret redaction patterns, sensitive-path detection, frontmatter parsing (`private` / retired filtering) |
-| `text.py` | Turkish/English normalization & folding, synonym groups, tokenization |
-| `context.py` | Token-budgeted snippet building (`build`, `snippet`) |
-| `cli.py` | Argument parsing & command dispatch (`save`, `search`, `context`, `index`, `hook`, `install`, `stats`, `doctor`, `serve`, ...) |
-| `mcp.py` | MCP server (stdio, JSON-RPC 2.0) |
-| `tools.py` | Registered CLI tools (`add-tool` / `run`): injects context, runs the command, saves the result back |
-| `web.py` | Tiny local web UI served by `recall serve` |
+| `src/main.rs` | Entry point |
+| `src/cli.rs` | Argument parsing & command dispatch (`save`, `search`, `context`, `index`, `hook`, `install`, `migrate`, `upgrade`, `doctor`, ...) |
+| `src/store.rs` | SQLite schema (`docs`, `chunks`, FTS5 `fts`, `cache`, `events`, `ledger`), versioned schema upgrades, ingestion, search, dedupe/correct/forget |
+| `src/text.rs` | Turkish/English normalization & folding, synonym groups, tokenization |
+| `src/context.rs` | Token-budgeted snippet building |
+| `src/privacy.rs` | Secret redaction, sensitive-path detection, frontmatter parsing (`private` / retired filtering) |
+| `src/difflib.rs` | Close-match scoring (SequenceMatcher ratio) for typo-tolerant query expansion |
+| `src/tools.rs` | Agent hooks, registered CLI tools (`add-tool` / `run`), `install` wiring |
+| `src/mcp.rs` | MCP server over stdio (JSON-RPC 2.0) |
+| `src/http_mcp.rs` | MCP over Streamable HTTP (`recall mcp --http`) |
+| `src/remote.rs` | stdio→HTTP bridge to a central server (`recall mcp --remote`) |
+| `src/web.rs` | Web UI server and API (`recall serve`), embedded dashboard |
+| `build.rs` | Embeds `web/dist` and the `skills/recall` skill files into the binary |
 
 ### Data model (single SQLite file)
 
@@ -481,7 +513,35 @@ erDiagram
 
 - Database: `~/.recall/recall.db` (or `$RECALL_HOME`)
 - Cache is inside the DB, no extra files.
-- Settings: none.
+- Settings: none. `tools.json` (registered tools) and `aliases.json` live next to the DB.
+- The schema is versioned (`PRAGMA user_version`). A newer database refuses to open on
+  an older binary with a clear message — no silent downgrade.
+
+## Upgrading
+
+```bash
+recall upgrade --check        # is a newer release available?
+recall upgrade                # download, verify SHA256, replace the binary, run migrate --apply
+recall upgrade --version v0.5.0
+```
+
+Re-running the installer does the same. Before a version/schema change the database
+is backed up to `~/.recall/backups/` (`VACUUM INTO`), integrity-checked and upgraded.
+
+## Migrating from the Python version
+
+Recall used to be a Python package. The Rust binary reads the **same database file**
+and exposes identical CLI commands and MCP tools, so migrating is only about rewiring:
+
+```bash
+recall migrate                # dry-run: show what would change
+recall migrate --apply        # rewrite harness configs, services, skills; back up the DB
+sudo recall migrate --system --apply   # servers: also rewrite /etc/systemd/system/recall-*.service
+```
+
+The installers run `recall migrate --apply` automatically. Every edited config keeps a
+`.recall-bak` copy. Step-by-step guides for every scenario (personal machine, central
+server clients, servers, Windows) and rollback: **[docs/MIGRATION.md](docs/MIGRATION.md)**.
 
 ## Token budgeting
 
@@ -512,12 +572,24 @@ No private content is ever stored:
 
 Searches run in SQLite; the cache serves repeat queries at < 1 ms after warm.
 
-## Tests
+Compared to the former Python implementation, the Rust binary runs CLI commands
+**~5–6× faster**, and the production server's resident memory dropped from
+**21.9 MB to 6.4 MB**. Behavioral parity was verified by replaying recorded sessions
+against both versions: **CLI 19/19, MCP HTTP 15/15, web 6/6** identical. Reports:
+[docs/migration/verification/](docs/migration/README.md).
+
+## Development
 
 ```bash
-python3 tests/test_recall.py
-python3 tests/cov.py          # coverage report
+(cd web && npm ci && npm run build)   # optional, embeds the dashboard
+cargo test
+cargo build --release
 ```
+
+CI: [`.github/workflows/rust.yml`](.github/workflows/rust.yml) builds and tests on
+every push/PR; [`.github/workflows/release.yml`](.github/workflows/release.yml) builds
+release binaries for all platforms with `SHA256SUMS` and the installers. To release,
+bump the version in `Cargo.toml` and push a `v*` tag (e.g. `git tag v0.5.1 && git push origin v0.5.1`).
 
 ## Future
 
@@ -534,7 +606,7 @@ your machine. No network calls during indexing, search, or context delivery.
 
 **Which agents does it work with?** Claude Code, OpenAI Codex, Hermes, and
 OpenCode — via hooks and the MCP server (`recall mcp`). Any other tool can
-call the CLI (`recall context …`) or the Python API.
+call the CLI (`recall context …`) or the MCP server.
 
 **Does it need an embedding model or API key?** No. Search is FTS5 BM25 with
 Turkish/English normalization. An embedding reranker is on the roadmap as an
@@ -553,8 +625,12 @@ before storage. Paths matching `private|secret|şifre|gizli` and frontmatter
 delivers only the answering sentences — typically 92–95 % fewer tokens — and
 logs delivered-vs-full tokens to `events` for `recall stats`.
 
-**Dependencies / license?** Stdlib-only Python ≥ 3.12, no external
-dependencies. Clone and run in place, or `pip install -e .`.
+**Dependencies?** None at runtime: one binary with SQLite and the web UI built in.
+Building from source needs a Rust toolchain (and Node only to build the dashboard).
+
+**I had the old version installed — what happens to my data?** Nothing; it stays in
+the same `recall.db`. Run `recall migrate --apply` (the installer does it for you).
+See [docs/MIGRATION.md](docs/MIGRATION.md).
 
 ## License
 
