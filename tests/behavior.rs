@@ -270,7 +270,7 @@ fn test_snippet_refresh_keeps_content_after_block() {
     write(&f, "# mine\n\n## Shared memory (Recall)\nstale block\n\n# below\nkept\n");
     assert!(install_codex(&s, false));
     let content = std::fs::read_to_string(&f).unwrap();
-    assert!(content.contains("load it only when the task needs"));
+    assert!(content.contains("Turn-end check"));
     assert!(content.contains("# below\nkept\n"));
     assert!(content.find("## Shared memory (Recall)").unwrap() < content.find("# below").unwrap());
     assert!(s.user_home.join(".codex/AGENTS.md.recall-bak").exists());

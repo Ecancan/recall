@@ -153,8 +153,64 @@ autostart web UI service.
 
 `--remote` registers Recall's built-in stdio→HTTP bridge (`recall mcp --remote URL
 --token-file FILE`) in Claude Code, Codex, Hermes and OpenCode, installs the
-`recall` skill and an AGENTS.md snippet for each, and removes local Claude hooks.
+`recall` skill and a Recall block (`AGENTS.md`, or `~/.claude/CLAUDE.md` for Claude Code) for each, and removes local Claude hooks.
 The token stays in its file; it is never written into harness configs.
+
+### Manual MCP registration (if you don't use `recall install`)
+
+Every harness runs the same stdio bridge; the token stays in its file:
+
+```bash
+# Claude Code
+claude mcp add --scope user recall -- recall mcp --remote https://host:8443/mcp --token-file ~/.config/recall/mcp.token
+```
+
+```toml
+# Codex — ~/.codex/config.toml
+[mcp_servers.recall]
+command = "recall"
+args = ["mcp", "--remote", "https://host:8443/mcp", "--token-file", "/home/me/.config/recall/mcp.token"]
+```
+
+```yaml
+# Hermes — ~/.hermes/config.yaml
+mcp_servers:
+  recall:
+    command: recall
+    args: [mcp, --remote, "https://host:8443/mcp", --token-file, /home/me/.config/recall/mcp.token]
+```
+
+```json
+// OpenCode — ~/.config/opencode/opencode.json
+{"mcp": {"recall": {"type": "local", "enabled": true,
+  "command": ["recall", "mcp", "--remote", "https://host:8443/mcp", "--token-file", "/home/me/.config/recall/mcp.token"]}}}
+```
+
+Then copy `skills/recall/` (SKILL.md + `references/`) into the harness's skills
+directory and add the Recall block from `recall install` (or write it yourself):
+the skill only loads on demand, so the always-loaded instruction file must carry
+the **turn-end check** — "before the final reply of a turn that changed
+code/config, made a decision or answered a substantive question, load the skill
+and save a change/decision/qa record; report the id or say it was not saved".
+Without it, agents search Recall but rarely save.
+
+### Verify the install
+
+Run these after installing and whenever saves look missing:
+
+| Check | How | Healthy |
+|---|---|---|
+| Binary | `recall --version`, `recall doctor` | version prints, doctor clean |
+| Registered | `claude mcp list` / harness MCP list | `recall` connected |
+| Tools in session | tool list of a **new** session | `recall_context`, `recall_save`, … present |
+| Server | `recall_stats` from the agent | counts, no auth error |
+| Write path | `recall_save` then `recall_get(<id>)` | id returned and readable |
+| Freshness | `recall_recent` | `age_h` of newest record matches recent work |
+| Turn-end rule | grep `Turn-end check` in `~/.claude/CLAUDE.md`, `~/.hermes/AGENTS.md`, `~/.codex/AGENTS.md` | present |
+
+Loading the skill does not prove the tools exist: an agent without the MCP
+registration can read the skill but cannot save. The skill tells agents to say
+"Recall not connected — not saved" in that case instead of claiming a save.
 
 ### Build from source
 

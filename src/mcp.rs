@@ -91,10 +91,10 @@ pub fn tools() -> Value {
              "project": {"type": "string"}}, "required": ["query"]}},
         {"name": "recall_get", "description": "Fetch one memory by id (full text).",
          "inputSchema": {"type": "object", "properties": {"id": {"type": "string"}}, "required": ["id"]}},
-        {"name": "recall_recent", "description": "List most recently updated memories.",
+        {"name": "recall_recent", "description": "List most recently updated memories, newest first; age_h = hours since last update. Use it to check when Recall last received a save.",
          "inputSchema": {"type": "object", "properties": {
              "limit": {"type": "integer", "default": 5}, "project": {"type": "string"}}}},
-        {"name": "recall_save", "description": "Save a durable fact/note to shared memory.",
+        {"name": "recall_save", "description": "Save one durable, self-contained record to shared memory. Call it before ending a turn that changed code/config (kind=change), made a decision (decision), started a multi-step task (task) or answered a substantive question (qa). recall_search first to avoid duplicates; never include secrets. Returns the saved id: report it, and if this call fails tell the user nothing was saved.",
          "inputSchema": {"type": "object", "properties": {
              "text": {"type": "string"},
              "project": {"type": "string", "default": ""},
@@ -197,7 +197,11 @@ impl McpServer {
             "recall_recent" => {
                 let project = opt_str(args, "project");
                 let rows = s.recent(project.as_deref(), py_int(args.get("limit"), 5)?)?;
-                let slim: Vec<Value> = rows.iter().map(|r| json!({"id": r["id"], "title": r["title"], "kind": r["kind"]})).collect();
+                let now = crate::store::now();
+                let slim: Vec<Value> = rows.iter().map(|r| {
+                    let age_h = r["updated"].as_f64().map(|u| ((now - u) / 360.0).round() / 10.0);
+                    json!({"id": r["id"], "title": r["title"], "kind": r["kind"], "age_h": age_h})
+                }).collect();
                 text(pretty(&Value::Array(slim)), false)
             }
             "recall_save" => {

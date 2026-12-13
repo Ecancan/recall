@@ -79,14 +79,19 @@ Each memory carries a uses counter that measures how often it was actually retri
 
 ## Setup (if Recall is not wired yet)
 
-- One central server, no local ones. Every agent connects over MCP (streamable HTTP) to https://agent-services.tail9917a4.ts.net:8443/mcp with a bearer token from its own secret store (tailnet only). Web UI: https://agent-services.tail9917a4.ts.net:8444.
-- On client machines never run recall serve, a plain recall mcp, recall install without --remote, or data commands of the recall CLI (save, search, ): they create or use a separate local database.
-- If the MCP tools are unavailable, say so. Do not fall back to a local store.
-- Skill loaded tools available tools used. Loading this skill only gives instructions; the recall tools come from a separate MCP registration in this client. Check the actual tool list before claiming Recall works.
-- One-step client setup: recall install all --remote https://agent-services.tail9917a4.ts.net:8443/mcp --token-file ~/.config/recall/mcp.token wires every harness to the central server through the built-in stdio bridge.
-- Check the install: recall --version, then recall doctor.
-- Upgrade: recall upgrade (or recall upgrade --check to only look).
-- Legacy Python install: run recall migrate to see the dry-run plan, then recall migrate --apply.
+- One central server, no local ones. Every agent connects over MCP to `https://agent-services.tail9917a4.ts.net:8443/mcp` with a bearer token from its own token file (tailnet only). Web UI: `https://agent-services.tail9917a4.ts.net:8444`.
+- One-step client setup: `recall install all --remote https://agent-services.tail9917a4.ts.net:8443/mcp --token-file ~/.config/recall/mcp.token`. It registers the stdio bridge (`recall mcp --remote URL --token-file FILE`) in Claude Code (`~/.claude.json`), Codex (`~/.codex/config.toml`), Hermes (`~/.hermes/config.yaml` `mcp_servers.recall`) and OpenCode (`~/.config/opencode/opencode.json`), installs this skill, and writes the Recall block (with the turn-end check) to `~/.claude/CLAUDE.md` and each harness's `AGENTS.md`. Restart the harness afterwards; MCP servers are read at session start.
+- On client machines never run `recall serve`, a plain `recall mcp`, `recall install` without `--remote`, or the data commands of the CLI (`save`, `search`, ...): they create or use a separate local database.
+- Upgrade: `recall upgrade` (or `--check`). Legacy Python install: `recall migrate`, then `recall migrate --apply`.
+
+## Verification (after setup, or when saves look missing)
+
+A loaded skill is not a connected Recall. Check each layer and report what you actually saw:
+1. **Tools present** — `recall_context` / `recall_save` are in this session's tool list (Claude Code: `claude mcp list` shows `recall ... ✓ Connected`; deferred tools appear as `mcp__recall__*`). Missing → registration or token problem; say "Recall not connected", do not save elsewhere.
+2. **Server reachable** — `recall_stats` returns counts. An auth error means a wrong/missing token file; a timeout means the tailnet or `recall-mcp` service is down.
+3. **Write path** — a real save returns an id; `recall_get(id)` reads it back.
+4. **Freshness** — `recall_recent(limit=5)` shows `age_h` of the newest records. Many hours of work with no new record means the turn-end check is being skipped: confirm the Recall block exists in the harness instruction file (`~/.claude/CLAUDE.md`, `~/.hermes/AGENTS.md`, `~/.codex/AGENTS.md`) and that the installed SKILL.md is the current version.
+5. **Server side** (on agent-services): `systemctl is-active recall-mcp recall-web`; `curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8765/` → 200.
 
 ## Session-end sweep
 

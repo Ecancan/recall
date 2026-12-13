@@ -228,11 +228,13 @@ fn kill_tree(pid: u32) {
 }
 
 const SNIPPET: &str = r###"## Shared memory (Recall)
-Recall is available via MCP (`recall_context` first, then `recall_search`, `recall_save`) or CLI. Use the `recall` skill (installed at ~/.hermes/skills/recall/) per its description - load it only when the task needs prior-work recall, a durable decision/change/QA record, or Recall maintenance.
+Recall is available via MCP (`recall_context` first, then `recall_search`, `recall_save`) or CLI. Use the `recall` skill per its description - load it only when the task needs prior-work recall, a durable decision/change/QA record, or Recall maintenance.
+Turn-end check: before the final reply of a turn that changed code/config, made a decision or answered a substantive question, load the skill and save a change/decision/qa record. Report `Saved to Recall: <id>`; if the recall tools are missing or the save fails, say it was not saved.
 "###;
 
 const REMOTE_SNIPPET: &str = r###"## Shared memory (Recall)
-This machine uses the central Recall MCP server (`recall_context` first, `recall_search`, `recall_get`, `recall_recent`, `recall_save`, `recall_stats`). Do not run a local store, `recall serve` or `recall mcp` without --remote here. Use the `recall` skill (installed at ~/.hermes/skills/recall/) per its description - load it only when the task needs prior-work recall, a durable decision/change/QA record, or Recall maintenance.
+This machine uses the central Recall MCP server (`recall_context` first, `recall_search`, `recall_get`, `recall_recent`, `recall_save`, `recall_stats`). Do not run a local store, `recall serve` or `recall mcp` without --remote here. Use the `recall` skill per its description - load it only when the task needs prior-work recall, a durable decision/change/QA record, or Recall maintenance.
+Turn-end check: before the final reply of a turn that changed code/config, made a decision or answered a substantive question, load the skill and save a change/decision/qa record. Report `Saved to Recall: <id>`; if the recall_* tools are missing or the save fails, say it was not saved.
 "###;
 
 pub(crate) const SKILL: &str = include_str!("../skills/recall/SKILL.md");
@@ -318,7 +320,7 @@ fn install_skill(home: &Path, remove: bool) -> Res<Vec<(PathBuf, bool)>> {
 }
 
 fn install_snippet(path: &Path, remove: bool, remote: bool) -> Res<bool> {
-    let (snippet, signature) = if remote { (REMOTE_SNIPPET, "central Recall MCP") } else { (SNIPPET, "load it only when the task needs") };
+    let (snippet, signature) = if remote { (REMOTE_SNIPPET, "recall_* tools are missing") } else { (SNIPPET, "recall tools are missing") };
     const MARKER: &str = "## Shared memory (Recall)";
     let text = read(path)?;
     let is_heading = |line: &str| line.starts_with("# ") || line.starts_with("## ");
@@ -612,6 +614,8 @@ pub(crate) fn install_one(home: &Path, mcp: &Mcp, target: &str, remove: bool) ->
             mcp_json(&p, "mcpServers", json!({"command": exe, "args": mcp.json_args(), "env": {}}), false, false)?;
             println!("mcp server registered in {} (also mirrored to ~/.claude/settings.json)", cj.display());
         }
+        let md = home.join(".claude/CLAUDE.md");
+        println!("{}: {}", md.display(), if install_snippet(&md, remove, mcp.remote)? { "updated" } else { "already up to date" });
         if mcp.remote || remove { print_skill_for(home, ".claude", remove)?; }
         return Ok(0);
     }

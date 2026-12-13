@@ -1,6 +1,6 @@
 ---
 name: recall
-description: "Use when a session needs prior-work recall, durable decisions, change logs, or Q&A records. Not loaded every session by default."
+description: "Use when a session needs prior-work recall, or before ending a turn that changed code/config, made a decision, or answered a substantive question (save a change/decision/qa record). Not loaded for greetings or trivial turns."
 version: 0.5.1
 author: Hermes Agent
 license: MIT
@@ -19,13 +19,20 @@ Recall is a local SQLite + FTS5 memory bank. It stores durable facts (decisions,
 
 ## When to load
 
-Load this skill only when one of these is true:
+Load this skill when one of these is true:
 - The user asks about prior work, a past decision, or "what did we do before"
-- A task just finished and produced a durable result worth saving
-- You need to record a decision, artifact link, error, or preference
+- **A turn is about to end after a code/config change, a decision, or a substantive answer** — this is the save trigger; do not skip it because the skill was not loaded earlier in the session
+- You need to record an artifact link, error, or preference
 - You are installing or troubleshooting Recall itself
 
 Do **not** load it for greetings, simple questions, or transient status updates.
+
+## Preflight: are the tools really there?
+
+Loading this skill gives instructions only. The `recall_*` tools come from a separate MCP registration.
+1. Check your actual tool list for `recall_save` and `recall_context` (in Claude Code they may be deferred: look for `mcp__recall__*` and load them).
+2. If they are missing, tell the user once: "Recall MCP is not connected in this session — nothing was saved." Do not fall back to a local `recall` CLI/store, and do not claim a save.
+3. A save counts only when `recall_save` returned an id. If it errors or times out, report the error; never say "saved" without the id.
 
 ## Two-gate rule
 
@@ -33,15 +40,19 @@ Do **not** load it for greetings, simple questions, or transient status updates.
 
 **Before saving**, `recall_search` the same entity/project. If already known and unchanged → skip. If materially changed → save a new self-contained fact noting it supersedes the old value. Cosmetic rephrasing → skip. Report what happened in one line ("Saved to Recall: …" / "Found in Recall: …"), never dump the whole memory text back.
 
-## When to save
+## When to save (mandatory records)
 
-Save one self-contained record when:
-- **Decisions** — a choice between alternatives was made, and why. `kind="decision"`.
-- **Artifacts & links** — URLs, file paths, PRs, tickets. Put the bare URL/path in the text. `kind="note"`.
+Save near the moment it happens, without being asked:
+- **Change** — every code/config change set that touches 3+ files or ~50+ lines, or anything critical (auth, secrets handling, schemas, deploy/service/CI, networking, deletion, production/shared) or behavior-changing (API, CLI, defaults, skill/instruction text). `kind="change"`, one per logical change set; unverified changes are recorded with `Verification: not run`.
+- **Task** — when a new multi-step task's goal and requirements are clear. `kind="task"`.
+- **Q&A** — every substantive answered question (diagnosis, explanation, research). `kind="qa"`.
+- **Decisions** — a choice between alternatives, and why. `kind="decision"`.
+- **Artifacts & links** — URLs, file paths, PRs, tickets. `kind="note"`.
 - **Repeated errors** — exact error text likely to recur. `kind="error"`.
-- **IDs & concrete config** — ticket numbers, entity IDs, ports, hostnames. Never secret values. `kind="config"`.
+- **IDs & concrete config** — ports, hostnames, entity IDs. Never secret values. `kind="config"`.
 - **Preferences** — how the user wants things done. `kind="preference"`.
-- **Session outcomes** — end-of-session summary of what was done.
+
+**Turn-end self-check** (every substantive turn, before the final reply): started a task? changed code/config? made a decision? answered a substantive question? If yes and not yet recorded → run the preflight and save now. Then add one line to the reply: `Saved to Recall: <id>` or `Recall not connected — not saved`.
 
 Never save per message, per tool call, secrets, raw tool dumps, or content you just retrieved from Recall itself.
 
@@ -58,22 +69,24 @@ Each save must **stand alone** without the conversation around it:
 
 ## Templates
 
+Save with MCP: `recall_save(kind=..., project=..., title=..., text=...)`.
+
 ```
-recall save --kind task --project <proj> --title "task: <topic>" \
-"Task spec (as of YYYY-MM-DD). Goal: <one line>. Requirements: <...>. Constraints: <...>. Affected parts: <...>. Done when: <criteria>. Keywords: <TR/EN>."
+kind=task   title="task: <topic>"
+text="Task spec (as of YYYY-MM-DD). Goal: <one line>. Requirements: <...>. Constraints: <...>. Affected parts: <...>. Done when: <criteria>. Keywords: <TR/EN>."
 
-recall save --kind change --project <proj> --title "change: <topic>" \
-"Change record (YYYY-MM-DD). Request: <source>. Files changed: <paths>. What changed: <1-3 lines>. Verification: <command + result, or not run>. Commit/branch: <hash or none>."
+kind=change title="change: <topic>"
+text="Change record (YYYY-MM-DD). Request: <source>. Files changed: <paths>. What changed: <1-3 lines>. Verification: <command + result, or not run>. Commit/branch: <hash or none>."
 
-recall save --kind qa --project <proj> --title "qa: <question>" \
-"Q: <question>. A (as of YYYY-MM-DD): <concise answer>. Sources: <urls>. Keywords: <TR/EN>."
+kind=qa     title="qa: <question>"
+text="Q: <question>. A (as of YYYY-MM-DD): <concise answer>. Sources: <urls>. Keywords: <TR/EN>."
 ```
 
 ## Tools
 
-MCP: `recall_search`, `recall_context`, `recall_get`, `recall_recent`, `recall_save`, `recall_index`, `recall_stats`, `recall_clean`.
-CLI: `recall save --kind <kind> --project <project> --title "<title>" "<text>"`.
+MCP (the only path on client machines): `recall_context`, `recall_search`, `recall_get`, `recall_recent`, `recall_save`, `recall_stats`, `recall_index`, `recall_clean`.
+CLI `recall save/search/...` writes to the **local** store of the machine it runs on — use it only on the central server host, never on clients.
 
-Recommended save form: `recall save --kind <kind> --project <project> --title "<title>" "<text>"`
+**Health check** (when asked "is Recall working?" or saves look missing): `recall_recent(limit=5)` — the newest record's date shows when anything was last saved; `recall_stats` for counts. Report the date, not a guess.
 
-See `references/protocol.md` for the full session lifecycle protocol, retrieval playbook, setup, cleanup, and anti-patterns.
+See `references/protocol.md` for the full session lifecycle protocol, retrieval playbook, setup/verification, cleanup, and anti-patterns.
