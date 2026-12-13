@@ -307,7 +307,7 @@ fn install_skill(home: &Path, remove: bool) -> Res<Vec<(PathBuf, bool)>> {
 }
 
 fn install_snippet(path: &Path, remove: bool, remote: bool) -> Res<bool> {
-    let (snippet, signature) = if remote { (REMOTE_SNIPPET, "central Recall MCP") } else { (SNIPPET, "Popularity & cleaning") };
+    let (snippet, signature) = if remote { (REMOTE_SNIPPET, "central Recall MCP") } else { (SNIPPET, "load it only when the task needs") };
     const MARKER: &str = "## Shared memory (Recall)";
     let text = read(path)?;
     let is_heading = |line: &str| line.starts_with("# ") || line.starts_with("## ");

@@ -148,7 +148,7 @@ pub fn tokenize(text: &str, lang: &str) -> Vec<String> {
     word_re()
         .find_iter(&low)
         .map(|m| m.as_str())
-        .filter(|w| w.chars().count() > 1 && !stop.map_or(false, |st| st.contains(w)))
+        .filter(|w| w.chars().count() > 1 && !stop.is_some_and(|st| st.contains(w)))
         .map(|w| norm(w, lang))
         .collect()
 }

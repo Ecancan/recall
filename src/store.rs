@@ -953,13 +953,15 @@ impl Store {
     }
 }
 
+type Best = (f64, Map<String, Value>, HashSet<String>);
+
 fn rank(rows: &[Map<String, Value>], gs: &[Vec<String>], limit: i64, min_coverage: f64) -> Vec<Map<String, Value>> {
     let now = now();
     let f = |r: &Map<String, Value>, k: &str| r.get(k).and_then(Value::as_f64).unwrap_or(0.0);
     let st = |r: &Map<String, Value>, k: &str| r.get(k).and_then(Value::as_str).unwrap_or("").to_string();
     // insertion-ordered "best per doc"
     let mut order: Vec<String> = Vec::new();
-    let mut best: HashMap<String, (f64, Map<String, Value>, HashSet<String>)> = HashMap::new();
+    let mut best: HashMap<String, Best> = HashMap::new();
     for r in rows {
         let body: HashSet<String> = st(r, "body").split_whitespace().map(String::from).collect();
         let cov = gs.iter().filter(|g| g.iter().any(|v| body.contains(v))).count() as f64 / gs.len() as f64;
@@ -972,7 +974,7 @@ fn rank(rows: &[Map<String, Value>], gs: &[Vec<String>], limit: i64, min_coverag
         let popularity = 1.0 + 0.10 * (uses as f64 / (uses as f64 + 3.0));
         let score = -f(r, "s") * (0.4 + 0.6 * cov) * fresh * weight * popularity;
         let doc = st(r, "doc");
-        let better = best.get(&doc).map_or(true, |cur| score > cur.0);
+        let better = best.get(&doc).is_none_or(|cur| score > cur.0);
         if better {
             let mut h = Map::new();
             h.insert("id".into(), json!(doc));

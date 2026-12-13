@@ -28,7 +28,7 @@ fn truthy(v: Option<&Value>) -> bool {
     match v {
         None | Some(Value::Null) => false,
         Some(Value::Bool(b)) => *b,
-        Some(Value::Number(n)) => n.as_f64().map_or(false, |f| f != 0.0),
+        Some(Value::Number(n)) => n.as_f64().is_some_and(|f| f != 0.0),
         Some(Value::String(s)) => !s.is_empty(),
         Some(Value::Array(a)) => !a.is_empty(),
         Some(Value::Object(o)) => !o.is_empty(),
@@ -133,7 +133,7 @@ impl McpServer {
             "initialize" => Ok(json!({
                 "protocolVersion": "2024-11-05",
                 "capabilities": {"tools": {}},
-                "serverInfo": {"name": "recall", "version": "1.0.0"},
+                "serverInfo": {"name": "recall", "version": env!("CARGO_PKG_VERSION")},
             })),
             "notifications/initialized" | "notifications/cancelled" => return None,
             "tools/list" => Ok(json!({"tools": tools()})),

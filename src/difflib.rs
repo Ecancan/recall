@@ -25,6 +25,7 @@ fn matching_size(a: &[char], b: &[char]) -> usize {
     total
 }
 
+#[allow(clippy::needless_range_loop)] // index form mirrors Python difflib.find_longest_match
 fn longest(
     a: &[char],
     b2j: &HashMap<char, Vec<usize>>,
