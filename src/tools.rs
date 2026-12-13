@@ -228,11 +228,11 @@ fn kill_tree(pid: u32) {
 }
 
 const SNIPPET: &str = r###"## Shared memory (Recall)
-Recall is available via MCP (`recall_context`, `recall_search`, `recall_save`) or CLI. Use the `recall` skill (installed at ~/.hermes/skills/recall/) per its description - load it only when the task needs prior-work recall, a durable decision/change/QA record, or Recall maintenance.
+Recall is available via MCP (`recall_context` first, then `recall_search`, `recall_save`) or CLI. Use the `recall` skill (installed at ~/.hermes/skills/recall/) per its description - load it only when the task needs prior-work recall, a durable decision/change/QA record, or Recall maintenance.
 "###;
 
 const REMOTE_SNIPPET: &str = r###"## Shared memory (Recall)
-This machine uses the central Recall MCP server (`recall_context`, `recall_search`, `recall_get`, `recall_recent`, `recall_save`, `recall_stats`). Do not run a local store, `recall serve` or `recall mcp` without --remote here. Use the `recall` skill (installed at ~/.hermes/skills/recall/) per its description - load it only when the task needs prior-work recall, a durable decision/change/QA record, or Recall maintenance.
+This machine uses the central Recall MCP server (`recall_context` first, `recall_search`, `recall_get`, `recall_recent`, `recall_save`, `recall_stats`). Do not run a local store, `recall serve` or `recall mcp` without --remote here. Use the `recall` skill (installed at ~/.hermes/skills/recall/) per its description - load it only when the task needs prior-work recall, a durable decision/change/QA record, or Recall maintenance.
 "###;
 
 pub(crate) const SKILL: &str = include_str!("../skills/recall/SKILL.md");

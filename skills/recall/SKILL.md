@@ -29,7 +29,7 @@ Do **not** load it for greetings, simple questions, or transient status updates.
 
 ## Two-gate rule
 
-**Before answering** anything about prior work ("before", "last time", "the excel", "that decision"), call `recall_search` / `recall_context` first. An empty result is a valid answer ("nothing found"). If a `qa`/`task`/`change` hit answers the question and is still valid, answer from it (state its date) instead of re-researching.
+**Before answering** anything about prior work ("before", "last time", "the excel", "that decision"), call `recall_context` first (token-budgeted, cheapest); if it is empty or thin, try `recall_search` with variant terms. An empty result is a valid answer ("nothing found"). If a `qa`/`task`/`change` hit answers the question and is still valid, answer from it (state its date) instead of re-researching.
 
 **Before saving**, `recall_search` the same entity/project. If already known and unchanged → skip. If materially changed → save a new self-contained fact noting it supersedes the old value. Cosmetic rephrasing → skip. Report what happened in one line ("Saved to Recall: …" / "Found in Recall: …"), never dump the whole memory text back.
 

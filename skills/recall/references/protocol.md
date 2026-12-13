@@ -6,7 +6,7 @@ This is the detailed protocol behind the condensed SKILL.md. Load it only when y
 
 Every substantive session ends up in Recall, linked to what Recall already knows.
 
-**1. Match — first turn, before working.** Run recall_search / recall_context with 2-4 keyword variants (TR + EN) from the user request. Open the best hits with recall_get. Then pick:
+**1. Match — first turn, before working.** Run recall_context first, then recall_search with 2-4 keyword variants if thin (TR + EN) from the user request. Open the best hits with recall_get. Then pick:
 - project: reuse the existing project name of a matching record. For a file hit, use the project the note is about, not its folder label. Create a new short name only if nothing matches.
 - related: the ids of the 1-3 records that really are about this work. If none, write none. Never force a match.
 
@@ -36,7 +36,7 @@ Rules: recall_save only adds records, so never re-save the whole history; add th
 
 ## Two-gate rule: before you answer, before you save
 
-Before answering — for anything about prior work (before, last time, the excel, that decision, we did this before, a project/task name) and for any substantive question that may have been answered before, call recall_context or recall_search FIRST, before relying on memory or asking the user. Empty result is a valid answer (nothing found), not a reason to skip. Vague queries are normal: translate the description into likely nouns (project name, tool, artifact type) and search with 2-4 keyword variants; widen with recall_get when a hit looks right but the decisive detail is deeper in the note. Cache rule: if a qa/task/change hit answers the question and is still valid, answer from it (state its date) instead of re-researching; if the topic is freshness-prone (prices, versions, live state, current), verify against the present, and if the answer changed, save an updated record that supersedes the old one.
+Before answering — for anything about prior work (before, last time, the excel, that decision, we did this before, a project/task name) and for any substantive question that may have been answered before, call recall_context FIRST (then recall_search for variants), before relying on memory or asking the user. Empty result is a valid answer (nothing found), not a reason to skip. Vague queries are normal: translate the description into likely nouns (project name, tool, artifact type) and search with 2-4 keyword variants; widen with recall_get when a hit looks right but the decisive detail is deeper in the note. Cache rule: if a qa/task/change hit answers the question and is still valid, answer from it (state its date) instead of re-researching; if the topic is freshness-prone (prices, versions, live state, current), verify against the present, and if the answer changed, save an updated record that supersedes the old one.
 
 Before saving, search first (novelty gate): recall_search the same entity/project. If already known and unchanged skip. If materially changed save a new self-contained fact noting it supersedes the old value. Only a cosmetic rephrasing skip. Identical text returns dup instead of double-storing.
 

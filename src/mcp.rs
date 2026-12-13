@@ -78,13 +78,13 @@ fn err(id: Value, code: i64, msg: impl Into<String>) -> Value {
 pub fn tools() -> Value {
     json!([
         {"name": "recall_search",
-         "description": "Search shared memory (vault notes, saved facts, turns). Returns ranked hits with snippets.",
+         "description": "Search shared memory (vault notes, saved facts, turns). Returns ranked hits with snippets. Use after recall_context for browsing or variant queries, and for the novelty check before saving.",
          "inputSchema": {"type": "object", "properties": {
              "query": {"type": "string", "description": "Search query"},
              "limit": {"type": "integer", "default": 5},
              "project": {"type": "string"}}, "required": ["query"]}},
         {"name": "recall_context",
-         "description": "Get a compact, token-budgeted context block for a question. Empty when nothing relevant.",
+         "description": "Default first lookup: a compact, token-budgeted context block for a question (cheaper than recall_search, and counted in token savings). Empty when nothing relevant.",
          "inputSchema": {"type": "object", "properties": {
              "query": {"type": "string"},
              "budget": {"type": "integer", "default": 350},
