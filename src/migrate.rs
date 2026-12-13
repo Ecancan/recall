@@ -317,11 +317,11 @@ pub fn migrate(home_dir: &Path, apply: bool, system: bool, as_json: bool) -> Res
 
     // 5. installed skill copies
     for dir in [".hermes", ".claude", ".codex", ".config/opencode"] {
-        let p = home.join(dir).join("skills/recall/SKILL.md");
+        let d = home.join(dir).join("skills/recall");
+        let p = d.join("SKILL.md");
         if !p.is_file() { continue; }
-        let old = tools::read(&p)?;
-        if old == tools::SKILL { continue; }
-        if apply { tools::update(&p, &old, tools::SKILL)?; r.add("skill", "done", format!("refreshed {}", p.display())); }
+        if tools::read(&p)? == tools::SKILL && d.join("references/protocol.md").is_file() { continue; }
+        if apply { tools::write_skill(&d, false)?; r.add("skill", "done", format!("refreshed {}", p.display())); }
         else { r.add("skill", "todo", format!("{} will be refreshed", p.display())); }
     }
 

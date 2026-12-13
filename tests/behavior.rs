@@ -244,6 +244,16 @@ fn test_snippet_install() {
 }
 
 #[test]
+fn test_skill_install_includes_protocol_reference() {
+    let s = Sandbox::new("skillref");
+    let protocol = s.user_home.join(".codex/skills/recall/references/protocol.md");
+    s.out(&["install", "codex", "--remote", "https://example.invalid/mcp"]);
+    assert!(protocol.is_file(), "SKILL.md points to references/protocol.md");
+    s.out(&["install", "codex", "--remote", "https://example.invalid/mcp", "--remove"]);
+    assert!(!protocol.exists());
+}
+
+#[test]
 fn test_snippet_remove_keeps_content_after_block() {
     let s = Sandbox::new("sniprm");
     let f = agents(&s);

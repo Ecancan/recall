@@ -236,6 +236,17 @@ This machine uses the central Recall MCP server (`recall_context`, `recall_searc
 "###;
 
 pub(crate) const SKILL: &str = include_str!("../skills/recall/SKILL.md");
+const PROTOCOL: &str = include_str!("../skills/recall/references/protocol.md");
+
+/// Installs or removes SKILL.md plus the references/protocol.md it points to; true if anything changed.
+pub(crate) fn write_skill(dir: &Path, remove: bool) -> io::Result<bool> {
+    let mut changed = false;
+    for (rel, text) in [("SKILL.md", SKILL), ("references/protocol.md", PROTOCOL)] {
+        let p = dir.join(rel);
+        changed |= if remove { remove_file(&p)? } else { update(&p, &read(&p)?, text)? };
+    }
+    Ok(changed)
+}
 
 pub(crate) fn read(path: &Path) -> io::Result<String> {
     match fs::read_to_string(path) {
@@ -300,9 +311,9 @@ fn remove_file(path: &Path) -> io::Result<bool> {
 
 fn install_skill(home: &Path, remove: bool) -> Res<Vec<(PathBuf, bool)>> {
     [".hermes", ".claude", ".codex", ".config/opencode"].into_iter().map(|dir| {
-        let p = home.join(dir).join("skills/recall/SKILL.md");
-        let changed = if remove { remove_file(&p)? } else { update(&p, &read(&p)?, SKILL)? };
-        Ok((p, changed))
+        let d = home.join(dir).join("skills/recall");
+        let changed = write_skill(&d, remove)?;
+        Ok((d.join("SKILL.md"), changed))
     }).collect()
 }
 
@@ -629,8 +640,9 @@ pub(crate) fn install_one(home: &Path, mcp: &Mcp, target: &str, remove: bool) ->
 }
 
 fn print_skill_for(home: &Path, dir: &str, remove: bool) -> Res<()> {
-    let p = home.join(dir).join("skills/recall/SKILL.md");
-    let changed = if remove { remove_file(&p)? } else { update(&p, &read(&p)?, SKILL)? };
+    let d = home.join(dir).join("skills/recall");
+    let changed = write_skill(&d, remove)?;
+    let p = d.join("SKILL.md");
     if remove { if changed { println!("recall skill removed from {}", p.display()); } }
     else { println!("recall skill -> {} ({})", p.display(), if changed { "installed" } else { "already up to date" }); }
     Ok(())
