@@ -2,7 +2,8 @@
 # Secrets live in /etc/recall/hub.env (mode 600): APP_KEY (32 chars), HUB_SECRET, HUB_DB_DSN.
 [Unit]
 Description=Recall hub (shared knowledge server, Go/Goravel)
-After=network-online.target postgresql.service
+After=network-online.target recall-hub-pg.service
+Requires=recall-hub-pg.service
 Wants=network-online.target
 
 [Service]
