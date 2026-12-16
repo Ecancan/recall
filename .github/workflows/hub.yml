@@ -1,0 +1,37 @@
+name: hub
+on:
+  push:
+    paths: ["hub/**", ".github/workflows/hub.yml"]
+  pull_request:
+    paths: ["hub/**", ".github/workflows/hub.yml"]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    services:
+      # ParadeDB = PostgreSQL + pg_search, so both postgres search modes are tested.
+      postgres:
+        image: paradedb/paradedb:latest
+        env:
+          POSTGRES_USER: hub
+          POSTGRES_PASSWORD: hub
+          POSTGRES_DB: hubtest
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U hub" --health-interval 5s --health-timeout 5s --health-retries 20
+    defaults:
+      run:
+        working-directory: hub
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: hub/go.mod
+          cache-dependency-path: hub/go.sum
+      - run: test -z "$(gofmt -l .)" || (gofmt -l . && exit 1)
+      - run: go vet ./...
+      - run: go test -race -count=1 ./...
+        env:
+          HUB_TEST_PG_DSN: postgres://hub:hub@127.0.0.1:5432/hubtest?sslmode=disable
+      - run: go build -o recall-hub .

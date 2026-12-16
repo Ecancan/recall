@@ -2,6 +2,7 @@ mod cli;
 mod context;
 mod difflib;
 mod http_mcp;
+mod hub;
 mod mcp;
 mod migrate;
 mod privacy;

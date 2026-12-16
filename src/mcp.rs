@@ -5,7 +5,7 @@ use std::path::Path;
 
 use serde_json::{json, Map, Value};
 
-use crate::context;
+use crate::{context, hub};
 use crate::store::{AddOpts, Res, SearchOpts, Store};
 
 pub struct McpServer {
@@ -82,7 +82,9 @@ pub fn tools() -> Value {
          "inputSchema": {"type": "object", "properties": {
              "query": {"type": "string", "description": "Search query"},
              "limit": {"type": "integer", "default": 5},
-             "project": {"type": "string"}}, "required": ["query"]}},
+             "project": {"type": "string"},
+             "scope": {"type": "string", "enum": ["local", "hub", "all"], "default": "local",
+                       "description": "local = your memory; hub = notes other people shared on the Recall hub; all = both"}}, "required": ["query"]}},
         {"name": "recall_context",
          "description": "Default first lookup: a compact, token-budgeted context block for a question (cheaper than recall_search, and counted in token savings). Empty when nothing relevant.",
          "inputSchema": {"type": "object", "properties": {
@@ -100,6 +102,15 @@ pub fn tools() -> Value {
              "project": {"type": "string", "default": ""},
              "title": {"type": "string"},
              "kind": {"type": "string", "default": "note"}}, "required": ["text"]}},
+        {"name": "recall_publish",
+         "description": "Share one of your memories with everyone on the Recall hub. User-initiated only: never publish on your own initiative. Step 1 (no confirm) returns the redacted preview and a confirm token; nothing is shared. Show the preview to the user, and only after they approve call again with the same id and confirm.",
+         "inputSchema": {"type": "object", "properties": {
+             "id": {"type": "string", "description": "local memory id (from recall_search / recall_save)"},
+             "space": {"type": "string", "description": "hub space, default public"},
+             "title": {"type": "string", "description": "override the title"},
+             "confirm": {"type": "string", "description": "token from the preview; only after the user approved it"}}, "required": ["id"]}},
+        {"name": "recall_unpublish", "description": "Withdraw a note you shared on the Recall hub.",
+         "inputSchema": {"type": "object", "properties": {"id": {"type": "string", "description": "hub id (hub:...)"}}, "required": ["id"]}},
         {"name": "recall_index", "description": "Index a folder of .md/.txt notes (incremental, vault).",
          "inputSchema": {"type": "object", "properties": {"path": {"type": "string"}}, "required": ["path"]}},
         {"name": "recall_stats", "description": "Usage stats: memory count, token savings, search performance.",
@@ -164,16 +175,64 @@ impl McpServer {
         Ok(match name {
             "recall_search" => {
                 let project = opt_str(args, "project");
-                let o = SearchOpts { limit: py_int(args.get("limit"), 5)?, project: project.as_deref(), tool: "mcp", ..Default::default() };
-                let hits = s.search(&str_or(args, "query", ""), &o)?;
-                let slim: Vec<Value> = hits
-                    .iter()
-                    .map(|h| {
+                let limit = py_int(args.get("limit"), 5)?;
+                let query = str_or(args, "query", "");
+                let scope = str_or(args, "scope", "local");
+                if !["local", "hub", "all"].contains(&scope.as_str()) {
+                    return Ok(text("scope must be local, hub or all", true));
+                }
+                let mut slim: Vec<Value> = Vec::new();
+                if scope != "hub" {
+                    let o = SearchOpts { limit, project: project.as_deref(), tool: "mcp", ..Default::default() };
+                    for h in s.search(&query, &o)? {
                         let t: String = h.get("text").and_then(Value::as_str).unwrap_or("").chars().take(400).collect();
-                        json!({"id": h["id"], "title": h["title"], "score": h["score"], "text": t})
-                    })
-                    .collect();
+                        let mut v = json!({"id": h["id"], "title": h["title"], "score": h["score"], "text": t});
+                        if scope == "all" {
+                            v["source"] = json!("local");
+                        }
+                        slim.push(v);
+                    }
+                }
+                if scope != "local" {
+                    let hub = match hub::Hub::from_env() {
+                        Ok(Some(h)) => h,
+                        Ok(None) => return Ok(text(hub::NOT_CONFIGURED, true)),
+                        Err(e) => return Ok(text(e.to_string(), true)),
+                    };
+                    match hub.search(&query, limit, project.as_deref(), None) {
+                        Ok(hits) => slim.extend(hits.into_iter().map(|h| json!({
+                            "id": h["id"], "title": h["title"], "score": h["score"], "text": h["snippet"],
+                            "source": "hub", "author": h["author"], "space": h["space"]}))),
+                        Err(e) if scope == "all" => slim.push(json!({"source": "hub", "error": e.to_string()})),
+                        Err(e) => return Ok(text(e.to_string(), true)),
+                    }
+                }
                 text(pretty(&Value::Array(slim)), false)
+            }
+            "recall_publish" => {
+                let hub = match hub::Hub::required() {
+                    Ok(h) => h,
+                    Err(e) => return Ok(text(e.to_string(), true)),
+                };
+                let id = str_or(args, "id", "");
+                let body = match hub::publish_body(s, &hub, &id, args) {
+                    Ok(b) => b,
+                    Err(e) => return Ok(text(e.to_string(), true)),
+                };
+                match hub.publish(&body) {
+                    Ok(v) => text(hub::describe(&v), false),
+                    Err(e) => text(e.to_string(), true),
+                }
+            }
+            "recall_unpublish" => {
+                let hub = match hub::Hub::required() {
+                    Ok(h) => h,
+                    Err(e) => return Ok(text(e.to_string(), true)),
+                };
+                match hub.unpublish(&str_or(args, "id", "")) {
+                    Ok(v) => text(format!("{}: {}", v["status"].as_str().unwrap_or("revoked"), v["id"].as_str().unwrap_or("")), false),
+                    Err(e) => text(e.to_string(), true),
+                }
             }
             "recall_context" => {
                 let project = opt_str(args, "project");

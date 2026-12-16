@@ -183,6 +183,18 @@ mod tests {
         assert_eq!(t, "https://user:[REDACTED]@host/x");
     }
 
+    /// Same vectors as hub/app/hub (Go); keeps both redactors in agreement.
+    #[test]
+    fn shared_vectors() {
+        let raw = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/hub/testdata/privacy_vectors.json"));
+        let vs: Vec<serde_json::Value> = serde_json::from_str(raw).unwrap();
+        for v in vs {
+            let (t, n) = redact(v["in"].as_str().unwrap());
+            assert_eq!(t, v["out"].as_str().unwrap(), "input {:?}", v["in"]);
+            assert_eq!(n as u64, v["n"].as_u64().unwrap(), "count for {:?}", v["in"]);
+        }
+    }
+
     #[test]
     fn front() {
         let (m, b) = frontmatter("---\ntitle: \"X\"\nprivate: no\n---\nbody");
