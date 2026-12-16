@@ -76,3 +76,9 @@ REST: `GET /health`, and under `/api/v1` with the bearer token: `GET /me`,
 go test ./...                                   # sqlite
 HUB_TEST_PG_DSN=postgres://…/scratch go test ./...   # + postgres pg_search and tsvector (wipes tables)
 ```
+
+## CI
+
+The workflow lives in `deploy/github-workflow-hub.yml`. The token used for the
+first push lacked the `workflow` scope, so it has not been moved yet; enable it with
+`git mv hub/deploy/github-workflow-hub.yml .github/workflows/hub.yml`.
