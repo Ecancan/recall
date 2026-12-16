@@ -9,7 +9,7 @@ pub enum ToolCommand {
     AddTool { name: String, command: String },
     Run { tool: String, query: String, #[arg(long, default_value_t = 350)] budget: i64, #[arg(long)] no_save: bool },
     Tools,
-    Hook { tool: String, #[arg(value_parser = ["prompt", "stop"])] event: String },
+    Hook { tool: String, #[arg(value_parser = ["prompt", "stop", "pretool"])] event: String },
     /// Wire Recall into an agent harness. With --remote, register the central
     /// Streamable-HTTP MCP server (via the built-in stdio bridge) instead of a local store.
     Install {
@@ -84,9 +84,23 @@ fn run_hook(s: &mut Store, tool: &str, event: &str) -> Res<()> {
             }
         }
         "stop" => { hook_stop(s, &p, tool)?; }
+        "pretool" => {
+            if let Some(out) = hook_pretool(&p) { writeln!(io::stdout().lock(), "{out}")?; }
+        }
         _ => {}
     }
     Ok(())
+}
+
+/// PreToolUse: the confirming recall_publish call (the one that actually shares)
+/// always goes to the user for approval, whatever the permission mode allows.
+fn hook_pretool(p: &Value) -> Option<Value> {
+    if !field(p, "tool_name").ends_with("recall_publish") { return None; }
+    let input = &p["tool_input"];
+    if field(input, "confirm").is_empty() { return None; } // preview only, nothing leaves yet
+    let space = fallback(field(input, "space"), "public");
+    let reason = format!("Recall: this shares memory {} with everyone in hub space '{space}'. Approve only if you reviewed the preview.", field(input, "id"));
+    Some(json!({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "ask", "permissionDecisionReason": reason}}))
 }
 
 fn hook_prompt(s: &mut Store, p: &Value, tool: &str) -> Res<String> {
@@ -361,7 +375,7 @@ fn install_claude(path: &Path, exe: &str, remove: bool) -> Res<()> {
     json_config(path, |config| {
         if remove && !config.contains_key("hooks") { return Ok(()); }
         let hooks = object(config, "hooks")?;
-        for (event, arg) in [("UserPromptSubmit", "prompt"), ("Stop", "stop")] {
+        for (event, arg, matcher) in [("UserPromptSubmit", "prompt", ""), ("Stop", "stop", ""), ("PreToolUse", "pretool", "mcp__.*recall_publish")] {
             if remove && !hooks.contains_key(event) { continue; }
             let groups = hooks.entry(event).or_insert_with(|| json!([])).as_array_mut().ok_or_else(|| format!("hooks.{event} must be an array"))?;
             for group in groups.iter_mut() {
@@ -374,7 +388,9 @@ fn install_claude(path: &Path, exe: &str, remove: bool) -> Res<()> {
             }
             groups.retain(|g| !g["hooks"].as_array().is_some_and(Vec::is_empty));
             if !remove {
-                groups.push(json!({"hooks": [{"type": "command", "timeout": 10, "command": format!("{} hook claude {arg}", shell_quote(exe))}]}));
+                let mut group = json!({"hooks": [{"type": "command", "timeout": 10, "command": format!("{} hook claude {arg}", shell_quote(exe))}]});
+                if !matcher.is_empty() { group["matcher"] = json!(matcher); }
+                groups.push(group);
             }
             if groups.is_empty() { hooks.remove(event); }
         }
@@ -657,4 +673,21 @@ fn print_skills(home: &Path) -> Res<()> {
         println!("recall skill -> {} ({})", p.display(), if changed { "installed" } else { "already up to date" });
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod hub_hook_tests {
+    use super::*;
+
+    #[test]
+    fn pretool_asks_only_for_confirmed_publish() {
+        let preview = json!({"tool_name": "mcp__recall__recall_publish", "tool_input": {"id": "decision:1"}});
+        assert!(hook_pretool(&preview).is_none());
+        let other = json!({"tool_name": "mcp__recall__recall_save", "tool_input": {"confirm": "x"}});
+        assert!(hook_pretool(&other).is_none());
+        let confirm = json!({"tool_name": "mcp__recall__recall_publish", "tool_input": {"id": "decision:1", "confirm": "tok"}});
+        let out = hook_pretool(&confirm).unwrap();
+        assert_eq!(out["hookSpecificOutput"]["permissionDecision"], "ask");
+        assert!(out["hookSpecificOutput"]["permissionDecisionReason"].as_str().unwrap().contains("'public'"));
+    }
 }

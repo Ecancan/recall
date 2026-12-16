@@ -1,0 +1,20 @@
+# Install: sudo cp hub/deploy/recall-hub.service /etc/systemd/system/ && sudo systemctl daemon-reload && sudo systemctl enable --now recall-hub.service
+# Secrets live in /etc/recall/hub.env (mode 600): APP_KEY (32 chars), HUB_SECRET, HUB_DB_DSN.
+[Unit]
+Description=Recall hub (shared knowledge server, Go/Goravel)
+After=network-online.target recall-hub-pg.service
+Requires=recall-hub-pg.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=hermes
+WorkingDirectory=/var/lib/recall-hub
+Environment=APP_ENV=production APP_HOST=127.0.0.1 APP_PORT=8445 HUB_DB_DRIVER=postgres HUB_PG_SEARCH=auto
+EnvironmentFile=/etc/recall/hub.env
+ExecStart=/usr/local/bin/recall-hub
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

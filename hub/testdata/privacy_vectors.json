@@ -1,0 +1,15 @@
+[
+  {"in": "password: hunter22 and token=[keep] ghp_abcdefghijklmnopqrstuvwx", "out": "password: [REDACTED] and token=[keep] [REDACTED:token]", "n": 2},
+  {"in": "https://user:pw123@host/x", "out": "https://user:[REDACTED]@host/x", "n": 1},
+  {"in": "şifre: gizli1234 ve parola=abcd", "out": "şifre: [REDACTED] ve parola=[REDACTED]", "n": 2},
+  {"in": "api_key = <your key here>", "out": "api_key = <your key here>", "n": 0},
+  {"in": "export OPENAI=sk-abcdefghijklmnopqrstu", "out": "export OPENAI=[REDACTED:key]", "n": 1},
+  {"in": "aws AKIAABCDEFGHIJKLMNOP done", "out": "aws [REDACTED:aws] done", "n": 1},
+  {"in": "Authorization: Bearer abcdefghijklmnopqrstuvwxyz0123", "out": "Authorization: Bearer [REDACTED]", "n": 1},
+  {"in": "slack xoxb-1234567890-abc", "out": "slack [REDACTED:token]", "n": 1},
+  {"in": "jwt eyJhbGciOiJIUzI1.eyJzdWIiOiIxMjM0.SflKxwRJSMeKKF2QT4f", "out": "jwt [REDACTED:jwt]", "n": 1},
+  {"in": "-----BEGIN RSA PRIVATE KEY-----\nMIIabc\n-----END RSA PRIVATE KEY-----\nafter", "out": "[REDACTED:key]\nafter", "n": 1},
+  {"in": "github_pat_11ABCDEFG0123456789_abcdefghij", "out": "[REDACTED:token]", "n": 1},
+  {"in": "no secrets here, token count is 4", "out": "no secrets here, token count is 4", "n": 0},
+  {"in": "mytoken=abcdefgh", "out": "mytoken=abcdefgh", "n": 0}
+]

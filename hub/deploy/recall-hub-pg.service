@@ -1,0 +1,18 @@
+# Postgres for the hub: relocatable PG 17 + ParadeDB pg_search in /opt/recall-hub/pg, data in /var/lib/recall-hub/pgdata (127.0.0.1:55433).
+[Unit]
+Description=PostgreSQL 17 + pg_search for recall-hub
+After=network.target
+
+[Service]
+Type=simple
+User=hermes
+Environment=LD_LIBRARY_PATH=/opt/recall-hub/pg/lib
+ExecStart=/opt/recall-hub/pg/bin/postgres -D /var/lib/recall-hub/pgdata
+ExecReload=/bin/kill -HUP $MAINPID
+KillMode=mixed
+KillSignal=SIGINT
+TimeoutStopSec=60
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target
