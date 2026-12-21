@@ -147,13 +147,15 @@ recall install claude|codex|hermes|opencode [--remote URL] [--remove]
 recall install service                                # only the autostart web UI (launchd / systemd user unit)
 ```
 
-`recall install all` sets up the local store, Claude Code hooks, MCP registration in
+`recall install all` sets up the local store, MCP registration and turn hooks in
 Claude Code/Codex/Hermes/OpenCode, the `recall` skill, an AGENTS.md snippet and the
-autostart web UI service.
+autostart web UI service. `recall install` with no target does the same for every
+harness it finds (config directory or binary on `PATH`).
 
 `--remote` registers Recall's built-in stdio→HTTP bridge (`recall mcp --remote URL
 --token-file FILE`) in Claude Code, Codex, Hermes and OpenCode, installs the
-`recall` skill and a Recall block (`AGENTS.md`, or `~/.claude/CLAUDE.md` for Claude Code) for each, and removes local Claude hooks.
+`recall` skill, a Recall block (`AGENTS.md`, or `~/.claude/CLAUDE.md` for Claude Code) and
+the turn hooks for each; the hooks talk to the same central server.
 The token stays in its file; it is never written into harness configs.
 
 ### Manual MCP registration (if you don't use `recall install`)
@@ -206,7 +208,8 @@ Run these after installing and whenever saves look missing:
 | Server | `recall_stats` from the agent | counts, no auth error |
 | Write path | `recall_save` then `recall_get(<id>)` | id returned and readable |
 | Freshness | `recall_recent` | `age_h` of newest record matches recent work |
-| Turn-end rule | grep `Turn-end check` in `~/.claude/CLAUDE.md`, `~/.hermes/AGENTS.md`, `~/.codex/AGENTS.md` | present |
+| Turn-end rule | grep `Automatic hook` in `~/.claude/CLAUDE.md`, `~/.hermes/AGENTS.md`, `~/.codex/AGENTS.md` | present |
+| Hooks | `~/.claude/settings.json`, `~/.codex/hooks.json`, `hooks:` in `~/.hermes/config.yaml`, `~/.config/opencode/plugins/recall-hooks.js` | `recall … hook <agent> prompt/stop` present |
 
 Loading the skill does not prove the tools exist: an agent without the MCP
 registration can read the skill but cannot save. The skill tells agents to say
@@ -266,22 +269,35 @@ preferences. Never save secret values — save *where* they live, not the creds.
 
 ## Hook integration — Claude Code, Hermes, OpenCode, Codex
 
-Recall runs as a plugin inside each agent, injecting context only when the
-prompt looks like it's about prior work ("before", "last time", "the excel",
-a project name), and doing nothing (zero tokens) otherwise.
+Hooks decide *when* Recall is consulted; the agent decides *what* is worth keeping.
 
-| Agent | Install | What it adds |
+- **Prompt hook** — only when the prompt points at earlier work ("önceki", "daha önce",
+  "last time", "we decided", …) it calls `recall_context` and injects the result as
+  untrusted reference context. Other prompts cost zero tokens.
+- **Turn-end hook** — never archives the turn. It looks only for a final reply line
+  `Recall: [decision|change|qa] fact` written by the agent, drops it if it is too short or
+  long, looks like a secret, or is already stored (`recall_search`), and otherwise calls
+  `recall_save`. A save without a returned id counts as failed.
+- **Manual save** — "save this" still goes straight to the `recall_save` MCP tool.
+
+With `--remote` the hooks use the central server through the same bridge (4 s timeout,
+fail-open); without it they use the local store.
+
+| Agent | Hook events | Where |
 |---|---|---|
-| Claude Code | `recall install claude` | Hooks to `~/.claude/settings.json` + MCP |
-| Hermes | `recall install hermes` | Snippet to `~/.hermes/AGENTS.md` + MCP |
-| OpenCode | `recall install opencode` | Config snippet + MCP |
-| Codex | `recall install codex` | Config snippet + MCP |
-| All | `recall install all` | All of the above + autostart service |
+| Claude Code | `UserPromptSubmit`, `Stop` | `~/.claude/settings.json` |
+| Codex | `UserPromptSubmit`, `Stop` | `~/.codex/hooks.json` |
+| Hermes | `pre_llm_call`, `post_llm_call` | `hooks:` in `~/.hermes/config.yaml` (approve once: `hermes --accept-hooks` or the first-use prompt) |
+| OpenCode | `chat.message` + system transform, `session.idle` | `~/.config/opencode/plugins/recall-hooks.js` |
+
+`recall install` (no target) wires every detected harness; `recall install <agent>` one;
+`--remove` takes hooks, MCP entry, snippet and skill out again.
 
 Manually invoke a hook (reads JSON on stdin):
 
 ```bash
-echo '{"prompt":"my question","cwd":"/x"}' | recall hook claude prompt
+echo '{"prompt":"what did we decide before about the db?","cwd":"/x"}' | recall hook claude prompt
+echo '{"last_assistant_message":"…\nRecall: [decision] Project X uses SQLite for offline use."}' | recall hook claude stop
 ```
 
 Two-gate discipline (built into the bundled skill):
@@ -312,7 +328,7 @@ recall [--home DIR] [-V] {save,search,context,show,recent,index,correct,
 | `recall add-tool NAME 'cmd {prompt}'` / `recall run NAME "…"` / `recall tools` | Register & run any CLI with memory injection |
 | `recall hook <agent> <event>` | Hook entry point (JSON on stdin) |
 | `recall install claude\|hermes\|opencode\|codex\|all [--no-service]` | Wire hooks + MCP (+ autostart service unless `--no-service`) |
-| `recall install all --remote URL --token-file FILE` | Wire every harness to a central server via the built-in stdio bridge; no local DB, removes local Claude hooks |
+| `recall install [all] --remote URL --token-file FILE` | Wire every (detected) harness to a central server via the built-in stdio bridge, hooks included; no local DB |
 | `recall install <agent> --remove` / `recall install service` | Unwire one harness / install only the autostart web UI |
 | `recall stats` | Usage, speed, token savings (from the `events` log) |
 | `recall doctor` | Health check: duplicates, stale notes, DB sanity, leftover legacy (Python) references |

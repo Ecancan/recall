@@ -1,3 +1,4 @@
+mod hooks;
 mod cli;
 mod context;
 mod difflib;
@@ -133,6 +134,9 @@ fn run(args: Args) -> store::Res<u8> {
         // install only edits harness configs; never create a local store for it
         Some(Command::Tool(tools::ToolCommand::Install { target, remove, no_service, remote, token_file })) => {
             return tools::install(&target, remove, no_service, remote.as_deref(), token_file.as_deref());
+        }
+        Some(Command::Tool(tools::ToolCommand::Hook{tool,event,remote,token_file})) => {
+            if hooks::run(&home,&tool,&event,remote,token_file).is_err() { eprintln!("Recall hook unavailable; no confirmation"); }
         }
         Some(Command::Tool(cmd)) => {
             let mut s = store::Store::open(&home)?;

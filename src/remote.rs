@@ -14,13 +14,24 @@ fn bridge(
     remote: &str,
     token: Option<&str>,
     input: impl BufRead,
+    output: impl Write,
+) -> io::Result<()> {
+    bridge_with_timeout(remote, token, input, output, Duration::from_secs(120))
+}
+
+/// Same as [`bridge`] with a per-request timeout (hooks use a short one so a down server never stalls a turn).
+pub(crate) fn bridge_with_timeout(
+    remote: &str,
+    token: Option<&str>,
+    input: impl BufRead,
     mut output: impl Write,
+    timeout: Duration,
 ) -> io::Result<()> {
     // Do not forward bearer credentials or replay requests through redirects.
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .max_redirects(0)
         .http_status_as_error(false)
-        .timeout_global(Some(Duration::from_secs(120)))
+        .timeout_global(Some(timeout))
         .build()
         .into();
     let mut session = None::<String>;

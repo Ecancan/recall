@@ -138,6 +138,13 @@ fn overview(st: &Store) -> Res<Value> {
     Ok(Value::Object(s))
 }
 
+/// Notes saved with a chat session id (source `session:<tool>:<id>`), oldest first so the UI reads like a chat.
+fn sessions(st: &mut Store, qs: &Qs) -> Res<Value> {
+    let limit = qs_int(qs, "limit", 2000, 1, 5000);
+    let sql = format!("SELECT {DOC_COLS}, text FROM docs WHERE status='active' AND source LIKE 'session:%' ORDER BY created ASC LIMIT ?");
+    Ok(Value::Array(query_maps(&st.db, &sql, &[SqlValue::Integer(limit)])?.into_iter().map(Value::Object).collect()))
+}
+
 fn docs(st: &mut Store, qs: &Qs) -> Res<Value> {
     let q = first(qs, "q").trim().to_string();
     let kind = Some(first(qs, "kind")).filter(|s| !s.is_empty()).map(String::from);
@@ -267,6 +274,7 @@ fn api(st: &mut Store, path: &str, query: &str) -> Res<Option<Value>> {
             Ok(Some(docs(st, &qs)?))
         }
         "/api/doc" => doc(st, &qs),
+        "/api/sessions" => Ok(Some(sessions(st, &qs)?)),
         _ => Ok(None),
     }
 }
@@ -277,7 +285,7 @@ async fn handle(State(cfg): State<Arc<Cfg>>, req: Request) -> Response {
     }
     let path = req.uri().path().to_string();
     let query = req.uri().query().unwrap_or("").to_string();
-    if matches!(path.as_str(), "/api/overview" | "/api/docs" | "/api/doc") {
+    if matches!(path.as_str(), "/api/overview" | "/api/docs" | "/api/doc" | "/api/sessions") {
         let _slot = cfg.api_slot.acquire().await.expect("API semaphore is never closed");
         let state = cfg.clone();
         let res = tokio::task::spawn_blocking(move || -> Result<Option<Value>, String> {
