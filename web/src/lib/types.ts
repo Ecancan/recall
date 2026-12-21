@@ -18,3 +18,4 @@ export type Doc = {
 }
 export type FullDoc = Doc & { text: string; status: string; lang: string; replaces: string | null; chunks: { n: number; head: string; chars: number }[] }
 
+export type SessionNote = Doc & { text: string }

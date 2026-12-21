@@ -73,7 +73,7 @@ pub fn run(home: &Path, tool: &str, event: &str, url: Option<String>, token_file
     let hits: Vec<Value> = serde_json::from_str(&client.call("recall_search", json!({"query": fact, "limit": 5}))?).unwrap_or_default();
     let norm = |t: &str| t.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase();
     if hits.iter().any(|h| norm(h["text"].as_str().unwrap_or("")) == norm(fact)) { return Ok(()); }
-    let saved = client.call("recall_save", json!({"text": fact, "kind": kind, "project": project(&p), "title": fact.chars().take(80).collect::<String>()}))?;
+    let saved = client.call("recall_save", json!({"text": fact, "kind": kind, "project": project(&p), "session": text(&p, &["session_id"]), "tool": tool, "title": fact.chars().take(80).collect::<String>()}))?;
     match saved.split_once(": ") {
         Some((_, id)) if !id.trim().is_empty() && id.trim() != "None" => Ok(()),
         _ => Err(format!("save unconfirmed: {saved}").into()),

@@ -494,3 +494,12 @@ fn hooks_skip_unrelated_prompts_and_unsafe_notes() {
     assert_eq!(h[0]["kind"], "change");
     assert_eq!(h[0]["project"], "proj");
 }
+
+#[test]
+fn hook_notes_carry_session() {
+    let s = Sandbox::new("session");
+    let note = serde_json::json!({"session_id": "abc-123", "cwd": "/x/proj", "last_assistant_message": "Done.\nRecall: [change] Added the sessions page to the dashboard for grouped notes."}).to_string();
+    s.run_stdin(&["hook", "codex", "stop"], &note);
+    let (source, tool): (String, String) = s.db().query_row("SELECT source, tool FROM docs WHERE kind='change'", [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+    assert_eq!((source.as_str(), tool.as_str()), ("session:codex:abc-123", "codex"));
+}
