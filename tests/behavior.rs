@@ -196,7 +196,8 @@ fn test_hooks_roundtrip_and_idempotent() {
 #[test]
 fn detected_hooks() {
     let s = Sandbox::new("detected");
-    for dir in [".hermes",".codex",".config/opencode"] { std::fs::create_dir_all(s.user_home.join(dir)).unwrap(); }
+    for dir in [".hermes",".codex",".config/opencode",".fake"] { std::fs::create_dir_all(s.user_home.join(dir)).unwrap(); }
+    write(&s.user_home.join(".hermes/config.yaml"), "model: x\n");
     for _ in 0..2 {
         // detection must not depend on what is on the test runner's PATH
         let out = s.cmd(&["install", "--remote", "https://example.org/mcp"]).env("PATH", "").output().unwrap();
@@ -207,6 +208,10 @@ fn detected_hooks() {
         assert_eq!(body.matches(marker).count(),1);
     }
     assert!(!s.user_home.join(".claude").exists());
+    let bare = Sandbox::new("detected-bare");
+    std::fs::create_dir_all(bare.user_home.join(".hermes/cache")).unwrap();
+    assert!(bare.cmd(&["install", "--remote", "https://example.org/mcp"]).env("PATH", "").output().unwrap().status.success());
+    assert!(!bare.user_home.join(".hermes/config.yaml").exists(), "a bare ~/.hermes is not a Hermes install");
 }
 
 #[test]

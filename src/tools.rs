@@ -636,10 +636,12 @@ pub fn install(target: &str, remove: bool, no_service: bool, remote: Option<&str
     }
     if target == "detected" {
         let mut status = 0;
-        for (name,dir) in [("claude",".claude"),("hermes",".hermes"),("codex",".codex"),("opencode",".config/opencode")] {
-            if home.join(dir).is_dir() || (name=="claude" && home.join(".claude.json").is_file()) ||
-                env::var_os("PATH").is_some_and(|paths| env::split_paths(&paths).any(|d| d.join(format!("{name}{}",env::consts::EXE_SUFFIX)).is_file())) {
-                status |= install_one(&home,&mcp,name,remove)?;
+        // A harness counts as installed if its binary is on PATH or its own config exists
+        // (~/.hermes alone is not enough: other tools create ~/.hermes/cache).
+        let on_path = |name: &str| env::var_os("PATH").is_some_and(|paths| env::split_paths(&paths).any(|d| d.join(format!("{name}{}", env::consts::EXE_SUFFIX)).is_file()));
+        for (name, marker) in [("claude", ".claude"), ("hermes", ".hermes/config.yaml"), ("codex", ".codex"), ("opencode", ".config/opencode")] {
+            if home.join(marker).exists() || (name == "claude" && home.join(".claude.json").is_file()) || on_path(name) {
+                status |= install_one(&home, &mcp, name, remove)?;
             }
         }
         return Ok(status);
