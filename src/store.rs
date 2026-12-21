@@ -409,14 +409,6 @@ impl Store {
         Ok((Some(id), if old.is_some() { "updated" } else { "new" }))
     }
 
-    /// Idempotency ledger for hooks: True the first time a key is seen.
-    pub fn once(&mut self, key: &str) -> Res<bool> {
-        let n: usize = self
-            .db
-            .execute("INSERT OR IGNORE INTO ledger VALUES(?,?)", params![key, now()])?;
-        Ok(n == 1)
-    }
-
     /// add() wrapped in its own transaction (Python commit=True).
     pub fn add_commit(&mut self, text: &str, o: AddOpts) -> Res<(Option<String>, &'static str)> {
         let tx = self.db.unchecked_transaction()?;

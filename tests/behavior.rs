@@ -167,7 +167,7 @@ fn test_hooks_roundtrip_and_idempotent() {
     s.out(&["save", "Karar: veritabanı olarak SQLite kullanılacak çünkü bağımlılık istemiyoruz.", "--title", "karar"]);
     let (code, out) = s.run_stdin(
         &["hook", "claude", "prompt"],
-        r#"{"prompt": "veritabanı olarak ne kullanacağız sqlite mi", "cwd": "/x/proj"}"#,
+        r#"{"prompt": "önceki karar veritabanı olarak ne kullanacağız sqlite mi", "cwd": "/x/proj"}"#,
     );
     assert_eq!(code, 0);
     let v: Value = serde_json::from_str(&out).expect(&out);
@@ -186,16 +186,27 @@ fn test_hooks_roundtrip_and_idempotent() {
         s.db().query_row("SELECT COUNT(*) FROM docs WHERE kind='turn'", [], |r| r.get(0)).unwrap()
     };
     assert_eq!(s.run_stdin(&["hook", "claude", "stop"], &p).0, 0);
-    assert_eq!(turns(&s), 1); // "new"
-    let ledger: i64 = s.db().query_row("SELECT COUNT(*) FROM ledger", [], |r| r.get(0)).unwrap();
-    assert_eq!(s.run_stdin(&["hook", "claude", "stop"], &p).0, 0);
-    assert_eq!(turns(&s), 1); // "dup"
-    let ledger2: i64 = s.db().query_row("SELECT COUNT(*) FROM ledger", [], |r| r.get(0)).unwrap();
-    assert_eq!(ledger, ledger2);
-    let h = hits(&s, "docker build push");
-    assert_eq!(h[0]["kind"], "turn");
-    assert_eq!(h[0]["project"], "proj");
-    assert!(!s.home.join("hook-errors.log").exists());
+    assert_eq!(turns(&s), 0);
+    let note = serde_json::json!({"last_assistant_message":"Done.\nRecall: [decision] Project chose SQLite because offline access is required."}).to_string();
+    for _ in 0..2 { s.run_stdin(&["hook","claude","stop"], &note); }
+    assert_eq!(hits(&s,"offline access").len(),1);
+    assert_eq!(turns(&s),0);
+}
+
+#[test]
+fn detected_hooks() {
+    let s = Sandbox::new("detected");
+    for dir in [".hermes",".codex",".config/opencode"] { std::fs::create_dir_all(s.user_home.join(dir)).unwrap(); }
+    for _ in 0..2 {
+        // detection must not depend on what is on the test runner's PATH
+        let out = s.cmd(&["install", "--remote", "https://example.org/mcp"]).env("PATH", "").output().unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stdout));
+    }
+    for (path, marker) in [(".hermes/config.yaml","hook hermes stop"),(".codex/hooks.json","hook codex stop"),(".config/opencode/plugins/recall-hooks.js","event.type !== \"session.idle\"")] {
+        let body=std::fs::read_to_string(s.user_home.join(path)).unwrap();
+        assert_eq!(body.matches(marker).count(),1);
+    }
+    assert!(!s.user_home.join(".claude").exists());
 }
 
 #[test]
@@ -270,7 +281,7 @@ fn test_snippet_refresh_keeps_content_after_block() {
     write(&f, "# mine\n\n## Shared memory (Recall)\nstale block\n\n# below\nkept\n");
     assert!(install_codex(&s, false));
     let content = std::fs::read_to_string(&f).unwrap();
-    assert!(content.contains("Turn-end check"));
+    assert!(content.contains("Automatic hook"));
     assert!(content.contains("# below\nkept\n"));
     assert!(content.find("## Shared memory (Recall)").unwrap() < content.find("# below").unwrap());
     assert!(s.user_home.join(".codex/AGENTS.md.recall-bak").exists());
@@ -434,4 +445,47 @@ fn test_speed_on_large_corpus() {
     eprintln!("    3000 notes (CLI incl. process start): miss {miss:?}, hit {hit:?}");
     assert!(r[0]["text"].as_str().unwrap().contains("light.hedef123"), "{:?}", r[0]);
     assert!(miss.as_millis() < 2000 && hit.as_millis() < 2000);
+}
+
+#[test]
+fn hermes_hooks_keep_user_entries() {
+    let s = Sandbox::new("hermeshooks");
+    let p = s.user_home.join(".hermes/config.yaml");
+    let original = "model: x # keep\nhooks:\n  pre_llm_call:\n  - command: /usr/bin/mine\n  on_session_end:\n    - command: other\nlast: 1\n";
+    write(&p, original);
+    for _ in 0..2 { s.out(&["install", "hermes", "--remote", "https://example.org/mcp"]); }
+    let body = std::fs::read_to_string(&p).unwrap();
+    assert_eq!(body.matches("hook hermes prompt").count(), 1, "{body}");
+    assert_eq!(body.matches("hook hermes stop").count(), 1, "{body}");
+    assert!(body.contains("  pre_llm_call:\n  - command: /usr/bin/mine\n  - {command:"), "{body}");
+    assert!(body.contains("model: x # keep") && body.contains("last: 1") && body.contains("    - command: other"), "{body}");
+    s.out(&["install", "hermes", "--remote", "https://example.org/mcp", "--remove"]);
+    let body = std::fs::read_to_string(&p).unwrap();
+    assert!(!body.contains("hook hermes"), "{body}");
+    assert!(!body.contains("post_llm_call"), "{body}");
+    assert!(body.contains("  pre_llm_call:\n  - command: /usr/bin/mine\n") && body.contains("    - command: other"), "{body}");
+}
+
+#[test]
+fn hooks_skip_unrelated_prompts_and_unsafe_notes() {
+    let s = Sandbox::new("hookskip");
+    s.out(&["save", "Karar: veritabanı olarak SQLite kullanılacak.", "--title", "karar"]);
+    assert_eq!(s.run_stdin(&["hook", "hermes", "prompt"], r#"{"extra": {"user_message": "veritabanı nasıl kurulur"}}"#), (0, String::new()));
+    let (code, out) = s.run_stdin(&["hook", "hermes", "prompt"], r#"{"extra": {"user_message": "önceki veritabanı kararı neydi"}}"#);
+    assert_eq!(code, 0);
+    assert!(serde_json::from_str::<Value>(&out).unwrap()["context"].as_str().unwrap().contains("SQLite"), "{out}");
+    for answer in ["Recall: [decision] the api_key for prod is abc123 and lives here",
+                   "Recall: [decision] too short",
+                   "Recall: [opinion] this is a long enough but wrong kind of note",
+                   "Recall: [qa] a valid looking note that is not the last line\nmore text"] {
+        let p = serde_json::json!({"extra": {"assistant_response": answer}}).to_string();
+        s.run_stdin(&["hook", "hermes", "stop"], &p);
+    }
+    assert!(hits(&s, "api_key").is_empty() && hits(&s, "valid looking").is_empty() && hits(&s, "wrong kind").is_empty());
+    let p = serde_json::json!({"extra": {"assistant_response": "ok\nRecall: [change] Hermes post_llm_call hook saves Recall notes."}, "cwd": "/x/proj"}).to_string();
+    s.run_stdin(&["hook", "hermes", "stop"], &p);
+    let h = hits(&s, "post_llm_call hook");
+    assert_eq!(h.len(), 1);
+    assert_eq!(h[0]["kind"], "change");
+    assert_eq!(h[0]["project"], "proj");
 }
