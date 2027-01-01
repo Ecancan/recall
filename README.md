@@ -269,12 +269,18 @@ preferences. Never save secret values — save *where* they live, not the creds.
 
 ## Hook integration — Claude Code, Hermes, OpenCode, Codex
 
-Hooks decide *when* Recall is consulted; the agent decides *what* is worth keeping.
+Prompt and stop hooks capture up to five distinct HTTP(S) links per message as
+searchable notes without a footer. Only the normalized URL, project and labels
+are indexed, not surrounding prose. Query strings and fragments are discarded,
+so query-dependent links may lose their destination. Common sensitive paths,
+credentials, IP addresses and opt-out messages (“kaydetme”, “do not save”) are
+skipped; this is a heuristic, not a guarantee that a URL is public. No link is fetched.
+Use “Routewise repo linki” or search by host/path via recall_search. No history import.
 
-- **Prompt hook** — only when the prompt points at earlier work ("önceki", "daha önce",
+- **Prompt hook** — when the prompt asks for links or points at earlier work ("önceki", "daha önce",
   "last time", "we decided", …) it calls `recall_context` and injects the result as
   untrusted reference context. Other prompts cost zero tokens.
-- **Turn-end hook** — never archives the turn. It looks only for a final reply line
+- **Turn-end hook** — never archives the turn. Besides link extraction it checks a URL-free final reply line
   `Recall: [decision|change|qa] fact` written by the agent, drops it if it is too short or
   long, looks like a secret, or is already stored (`recall_search`), and otherwise calls
   `recall_save`. A save without a returned id counts as failed.
