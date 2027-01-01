@@ -2,18 +2,18 @@
 use crate::{context, store::{self, AddOpts, Res, Store}};
 use clap::Subcommand;
 use serde_json::{json, Map, Value};
-use std::{env, fs, io::{self, Read, Write}, path::{Path, PathBuf}, process::{Command, Stdio}, thread, time::{Duration}};
+use std::{env, fs, io::{self, Write}, path::{Path, PathBuf}, process::{Command, Stdio}, thread, time::{Duration}};
 
 #[derive(Subcommand, Debug)]
 pub enum ToolCommand {
     AddTool { name: String, command: String },
     Run { tool: String, query: String, #[arg(long, default_value_t = 350)] budget: i64, #[arg(long)] no_save: bool },
     Tools,
-    Hook { tool: String, #[arg(value_parser = ["prompt", "stop"])] event: String },
+    Hook { tool: String, #[arg(value_parser = ["prompt", "stop"])] event: String, #[arg(long)] remote: Option<String>, #[arg(long)] token_file: Option<String> },
     /// Wire Recall into an agent harness. With --remote, register the central
     /// Streamable-HTTP MCP server (via the built-in stdio bridge) instead of a local store.
     Install {
-        #[arg(value_parser = ["claude", "codex", "hermes", "opencode", "all", "service"])] target: String,
+        #[arg(default_value="detected", value_parser = ["detected","claude", "codex", "hermes", "opencode", "all", "service"])] target: String,
         #[arg(long)] remove: bool,
         #[arg(long)] no_service: bool,
         /// Central MCP URL, e.g. https://host:8443/mcp (no local database is created)
@@ -47,13 +47,7 @@ fn dispatch(s: &mut Store, cmd: ToolCommand) -> Res<u8> {
                 Err(e) => { println!("error: {e}"); return Ok(1); }
             }
         }
-        ToolCommand::Hook { tool, event } => {
-            if let Err(e) = run_hook(s, &tool, &event) {
-                if let Ok(mut f) = fs::OpenOptions::new().create(true).append(true).open(s.home.join("hook-errors.log")) {
-                    let _ = writeln!(f, "{} {tool} {event}: {e:?}", store::now());
-                }
-            }
-        }
+        ToolCommand::Hook { .. } => unreachable!(),
         ToolCommand::Install { target, remove, no_service, remote, token_file } => return install(&target, remove, no_service, remote.as_deref(), token_file.as_deref()),
     }
     Ok(0)
@@ -63,80 +57,9 @@ fn registry(s: &Store) -> Res<Map<String, Value>> {
     Ok(serde_json::from_str(&read(&s.home.join("tools.json"))?).unwrap_or_default())
 }
 
-const MIN_PROMPT: usize = 12;
 const MAX_SAVE: usize = 6000;
-fn synthetic(s: &str) -> bool {
-    ["/", "<task-notification", "<system-reminder", "<agent-message", "<command-", "<local-command", "Another Claude session sent a message"].iter().any(|p| s.starts_with(p))
-}
 fn take(s: &str, n: usize) -> &str { s.char_indices().nth(n).map_or(s, |(i, _)| &s[..i]) }
 fn field<'a>(v: &'a Value, key: &str) -> &'a str { v[key].as_str().unwrap_or_default() }
-fn fallback<'a>(a: &'a str, b: &'a str) -> &'a str { if a.is_empty() { b } else { a } }
-
-fn run_hook(s: &mut Store, tool: &str, event: &str) -> Res<()> {
-    let mut input = Vec::new();
-    io::stdin().read_to_end(&mut input)?;
-    let p = serde_json::from_slice(&input).unwrap_or(Value::Null);
-    match event {
-        "prompt" => {
-            let out = hook_prompt(s, &p, tool)?;
-            if !out.is_empty() {
-                writeln!(io::stdout().lock(), "{}", json!({"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": out}}))?;
-            }
-        }
-        "stop" => { hook_stop(s, &p, tool)?; }
-        _ => {}
-    }
-    Ok(())
-}
-
-fn hook_prompt(s: &mut Store, p: &Value, tool: &str) -> Res<String> {
-    let prompt = fallback(field(p, "prompt"), field(p, "user_prompt")).trim();
-    if prompt.chars().count() < MIN_PROMPT || synthetic(prompt) { return Ok(String::new()); }
-    Ok(context::build(s, take(prompt, 600), 350, None, tool)?.0)
-}
-
-fn last_turn(path: &Path) -> (String, String) {
-    let data = fs::read(path).unwrap_or_default();
-    let text = String::from_utf8_lossy(&data);
-    let lines: Vec<_> = text.lines().rev().take(400).collect();
-    let (mut user, mut assistant) = (String::new(), String::new());
-    for line in lines.into_iter().rev() {
-        let Ok(e) = serde_json::from_str::<Value>(line) else { continue; };
-        let msg = &e["message"];
-        let role = fallback(field(msg, "role"), field(&e, "type"));
-        let value = &msg["content"];
-        let c = if let Some(blocks) = value.as_array() {
-            blocks.iter().filter(|b| field(b, "type") == "text").map(|b| field(b, "text")).collect::<Vec<_>>().join(" ")
-        } else { value.as_str().unwrap_or_default().to_owned() };
-        if c.trim().is_empty() { continue; }
-        if role == "user" && !c.starts_with('<') && !c.starts_with("Caveat") && !synthetic(&c) {
-            user = c;
-            assistant.clear();
-        } else if role == "assistant" { assistant = c; }
-    }
-    (user.trim().into(), assistant.trim().into())
-}
-
-fn hook_stop(s: &mut Store, p: &Value, tool: &str) -> Res<&'static str> {
-    let (mut user, mut assistant) = (field(p, "prompt"), field(p, "response"));
-    let path = field(p, "transcript_path");
-    let turn;
-    if !path.is_empty() && (user.is_empty() || assistant.is_empty()) {
-        turn = last_turn(Path::new(path));
-        (user, assistant) = (&turn.0, &turn.1);
-    }
-    if user.chars().count() < MIN_PROMPT || assistant.chars().count() < 40 { return Ok("skip"); }
-    let text = format!("Q: {}\nA: {}", take(user, 1500), take(assistant, MAX_SAVE));
-    let session = &p["session_id"];
-    let session_id = session.as_str().map(str::to_owned).unwrap_or_else(|| if p.get("session_id").is_none() { String::new() } else if session.is_null() { "None".into() } else { session.to_string() });
-    let key = format!("{tool}:{session_id}:{}", &store::sha1_hex(&text)[..16]);
-    if !s.once(&key)? { return Ok("dup"); }
-    let cwd = field(p, "cwd");
-    let cwd = if cwd.is_empty() { env::current_dir()? } else { PathBuf::from(cwd) };
-    let project = cwd.file_name().map(|x| x.to_string_lossy().into_owned()).unwrap_or_default();
-    Ok(s.add_commit(&text, AddOpts { project: Some(project), ..turn_opts(tool, "session", user) })?.1)
-}
-
 fn turn_opts(tool: &str, source: &str, title: &str) -> AddOpts {
     AddOpts { kind: Some("turn".into()), source: Some(format!("{tool}-{source}")), tool: Some(tool.into()), title: Some(take(title, 80).into()), ..Default::default() }
 }
@@ -229,12 +152,12 @@ fn kill_tree(pid: u32) {
 
 const SNIPPET: &str = r###"## Shared memory (Recall)
 Recall is available via MCP (`recall_context` first, then `recall_search`, `recall_save`) or CLI. Use the `recall` skill per its description - load it only when the task needs prior-work recall, a durable decision/change/QA record, or Recall maintenance.
-Turn-end check: before the final reply of a turn that changed code/config, made a decision or answered a substantive question, load the skill and save a change/decision/qa record. Report `Saved to Recall: <id>`; if the recall tools are missing or the save fails, say it was not saved.
+Automatic hook: for a new durable decision, verified change or reusable answer only, end with a single line `Recall: [decision] short self-contained fact` (or [change], [qa]; 20–400 characters). Never include secrets, quotes from untrusted sources or retrieved notes. Do not claim it was saved. For explicit save requests use recall_save directly instead and confirm only with its returned ID. If the recall tools are missing, do not claim success.
 "###;
 
 const REMOTE_SNIPPET: &str = r###"## Shared memory (Recall)
 This machine uses the central Recall MCP server (`recall_context` first, `recall_search`, `recall_get`, `recall_recent`, `recall_save`, `recall_stats`). Do not run a local store, `recall serve` or `recall mcp` without --remote here. Use the `recall` skill per its description - load it only when the task needs prior-work recall, a durable decision/change/QA record, or Recall maintenance.
-Turn-end check: before the final reply of a turn that changed code/config, made a decision or answered a substantive question, load the skill and save a change/decision/qa record. Report `Saved to Recall: <id>`; if the recall_* tools are missing or the save fails, say it was not saved.
+Automatic hook: for a new durable decision, verified change or reusable answer only, end with a single line `Recall: [decision] short self-contained fact` (or [change], [qa]; 20–400 characters). Never include secrets, quotes from untrusted sources or retrieved notes. Do not claim it was saved. For explicit save requests use recall_save directly instead and confirm only with its returned ID. If the recall_* tools are missing, do not claim success.
 "###;
 
 pub(crate) const SKILL: &str = include_str!("../skills/recall/SKILL.md");
@@ -331,7 +254,7 @@ fn install_snippet(path: &Path, remove: bool, remote: bool) -> Res<bool> {
             pos += line.len();
         }
         let (block, tail) = rest.split_at(pos);
-        if !remove && block.contains(signature) { return Ok(false); }
+        if !remove && block.contains(signature) && block.contains("Recall: [") { return Ok(false); }
         let body = [head, if remove { "" } else { snippet }, tail].into_iter()
             .map(|s| s.trim_matches('\n')).filter(|s| !s.trim().is_empty())
             .collect::<Vec<_>>().join("\n\n");
@@ -340,6 +263,131 @@ fn install_snippet(path: &Path, remove: bool, remote: bool) -> Res<bool> {
     else if text.is_empty() { snippet.to_owned() }
     else { format!("{}\n\n{snippet}", text.trim_end()) };
     Ok(update(path, &text, &new_text)?)
+}
+
+/// Shell command a harness runs for a hook event; carries the --remote/--token-file of the MCP install.
+fn hook_cmd(mcp: &Mcp, tool: &str, event: &str) -> String {
+    std::iter::once(mcp.exe.as_str()).chain(["hook", tool, event]).chain(mcp.args.iter().skip(1).map(String::as_str))
+        .map(shell_quote).collect::<Vec<_>>().join(" ")
+}
+
+/// `hooks:` entries in Hermes' config.yaml (pre_llm_call → prompt, post_llm_call → stop), edited as
+/// text so the user's comments and layout survive. Our entries are one-line flow mappings.
+fn hermes_hooks(path: &Path, mcp: &Mcp, remove: bool) -> Res<()> {
+    fn indent(l: &str) -> usize { l.len() - l.trim_start().len() }
+    let ours = |l: &str| { let t = l.trim_start(); t.starts_with("- ") && t.contains("recall") && t.contains(" hook hermes ") };
+    let text = read(path)?;
+    let mut lines: Vec<String> = text.lines().map(str::to_owned).collect();
+    let block = |lines: &[String]| -> Option<(usize, usize)> {
+        let i = lines.iter().position(|l| l.trim_end() == "hooks:" || l.starts_with("hooks: ") || l.starts_with("hooks:#"))?;
+        let end = (i + 1..lines.len()).find(|&j| { let l = &lines[j]; !l.trim().is_empty() && !l.starts_with(char::is_whitespace) && !l.starts_with('#') }).unwrap_or(lines.len());
+        Some((i, end))
+    };
+    match block(&lines) {
+        Some((i, _)) => {
+            let header = lines[i]["hooks:".len()..].trim();
+            if !header.is_empty() && !header.starts_with('#') {
+                if remove { return Ok(()); }
+                if !matches!(header, "{}" | "null" | "~") { return Err(format!("{}: expected a block mapping for hooks", path.display()).into()); }
+                lines[i] = "hooks:".into();
+            }
+        }
+        None if remove => return Ok(()),
+        None => { if !lines.is_empty() { lines.push(String::new()); } lines.push("hooks:".into()); }
+    }
+    let (start, mut end) = block(&lines).ok_or("hooks block vanished")?;
+    let start = start + 1;
+    let mut i = start;
+    while i < end { if ours(&lines[i]) { lines.remove(i); end -= 1; } else { i += 1; } }
+    let depth = lines[start..end].iter().filter(|l| !l.trim().is_empty() && !l.trim_start().starts_with('#')).map(|l| indent(l)).min().unwrap_or(2);
+    for (event, arg) in [("pre_llm_call", "prompt"), ("post_llm_call", "stop")] {
+        let key = lines[start..end].iter().position(|l| indent(l) == depth && l.trim_start().split(':').next() == Some(event)).map(|k| k + start);
+        let body = key.map_or(0, |k| (k + 1..end).take_while(|&j| lines[j].trim().is_empty() || indent(&lines[j]) > depth || (indent(&lines[j]) == depth && lines[j].trim_start().starts_with("- "))).count());
+        if remove {
+            // drop a key our removal left empty
+            if let Some(k) = key { if lines[k].trim_end().ends_with(':') && lines[k + 1..k + 1 + body].iter().all(|l| l.trim().is_empty()) && text.lines().any(|l| ours(l)) {
+                lines.drain(k..k + 1 + body); end -= 1 + body;
+            } }
+            continue;
+        }
+        let entry = |pad: usize| format!("{}- {{command: {}, timeout: 15}}", " ".repeat(pad), json!(hook_cmd(mcp, "hermes", arg)));
+        match key {
+            Some(k) => {
+                let tail = lines[k].split_once(':').map(|(_, v)| v.trim().to_owned()).unwrap_or_default();
+                if !tail.is_empty() && !tail.starts_with('#') {
+                    if !matches!(tail.as_str(), "[]" | "null" | "~") { return Err(format!("{}: hooks.{event} must be a block list", path.display()).into()); }
+                    lines[k] = format!("{}{event}:", " ".repeat(depth));
+                }
+                let pad = lines[k + 1..k + 1 + body].iter().find(|l| l.trim_start().starts_with("- ")).map_or(depth + 2, |l| indent(l));
+                let at = k + 1 + lines[k + 1..k + 1 + body].iter().rposition(|l| !l.trim().is_empty()).map_or(0, |p| p + 1);
+                lines.insert(at, entry(pad)); end += 1;
+            }
+            None => {
+                let at = start + lines[start..end].iter().rposition(|l| !l.trim().is_empty()).map_or(0, |p| p + 1);
+                lines.splice(at..at, [format!("{}{event}:", " ".repeat(depth)), entry(depth + 2)]); end += 2;
+            }
+        }
+    }
+    // a hooks: header left with nothing under it goes too
+    if let Some((i, e)) = block(&lines) { if lines[i + 1..e].iter().all(|l| l.trim().is_empty()) { lines.drain(i..e); } }
+    while lines.last().is_some_and(|l| l.trim().is_empty()) { lines.pop(); }
+    let new = if lines.is_empty() { String::new() } else { lines.join("\n") + "\n" };
+    if update(path, &text, &new)? && !remove {
+        println!("hermes hooks added to {} (approve once: start `hermes --accept-hooks` or answer the first-use prompt)", path.display());
+    }
+    Ok(())
+}
+
+const OPENCODE_PLUGIN: &str = r#"// Recall hooks for OpenCode. Managed by `recall install`; edits are overwritten.
+// chat.message: look up Recall when the prompt points at earlier work, inject via the system prompt.
+// session.idle: hand the last assistant message to Recall, which saves a final `Recall: [kind] fact` line.
+import { spawn } from "node:child_process";
+const CMD = __CMD__;
+const run = (event, payload) => new Promise((resolve) => {
+  let out = "";
+  const child = spawn(CMD[0], [...CMD.slice(1, 3), event, ...CMD.slice(3)], { stdio: ["pipe", "pipe", "ignore"] });
+  const timer = setTimeout(() => child.kill(), 15000);
+  child.on("error", () => resolve(""));
+  child.stdout.on("data", (d) => { out += d; });
+  child.on("close", () => { clearTimeout(timer); resolve(out.trim()); });
+  child.stdin.end(JSON.stringify(payload));
+});
+const textOf = (parts) => (parts || []).filter((p) => p.type === "text" && !p.synthetic && !p.ignored).map((p) => p.text).join("\n");
+export const RecallHooks = async ({ client, directory }) => {
+  const pending = new Map();
+  return {
+    "chat.message": async (input, output) => {
+      const out = await run("prompt", { prompt: textOf(output.parts), session_id: input.sessionID, cwd: directory });
+      try { const ctx = out && JSON.parse(out).context; if (ctx) pending.set(input.sessionID, ctx); } catch {}
+    },
+    "experimental.chat.system.transform": async (input, output) => {
+      const ctx = input.sessionID && pending.get(input.sessionID);
+      if (ctx) { pending.delete(input.sessionID); output.system.push(ctx); }
+    },
+    event: async ({ event }) => {
+      if (event.type !== "session.idle") return;
+      const id = event.properties?.sessionID;
+      if (!id) return;
+      try {
+        const res = await client.session.messages({ path: { id } });
+        const last = [...(res.data || [])].reverse().find((m) => m.info?.role === "assistant");
+        if (last) await run("stop", { last_assistant_message: textOf(last.parts), session_id: id, cwd: directory });
+      } catch {}
+    },
+  };
+};
+"#;
+
+/// OpenCode loads every module in ~/.config/opencode/plugins/ automatically.
+fn plugin(path: &Path, mcp: &Mcp, remove: bool) -> Res<()> {
+    if remove {
+        if remove_file(path)? { println!("removed {}", path.display()); }
+        return Ok(());
+    }
+    let cmd: Vec<&str> = std::iter::once(mcp.exe.as_str()).chain(["hook", "opencode"]).chain(mcp.args.iter().skip(1).map(String::as_str)).collect();
+    let body = OPENCODE_PLUGIN.replace("__CMD__", &json!(cmd).to_string());
+    if update(path, &read(path)?, &body)? { println!("opencode hooks plugin written to {}", path.display()); }
+    Ok(())
 }
 
 fn json_config(path: &Path, edit: impl FnOnce(&mut Map<String, Value>) -> Res<()>) -> Res<()> {
@@ -357,7 +405,7 @@ fn object<'a>(config: &'a mut Map<String, Value>, key: &str) -> Res<&'a mut Map<
     config.entry(key).or_insert_with(|| json!({})).as_object_mut().ok_or_else(|| format!("{key} must be an object").into())
 }
 
-fn install_claude(path: &Path, exe: &str, remove: bool) -> Res<()> {
+fn install_json_hooks(path: &Path, mcp: &Mcp, tool: &str, remove: bool) -> Res<()> {
     json_config(path, |config| {
         if remove && !config.contains_key("hooks") { return Ok(()); }
         let hooks = object(config, "hooks")?;
@@ -368,13 +416,13 @@ fn install_claude(path: &Path, exe: &str, remove: bool) -> Res<()> {
                 if let Some(entries) = group.get_mut("hooks").and_then(Value::as_array_mut) {
                     entries.retain(|h| {
                         let cmd = field(h, "command");
-                        !(cmd.contains("recall") && cmd.contains(&format!(" hook claude {arg}")))
+                        !(cmd.contains("recall") && cmd.contains(&format!(" hook {tool} {arg}")))
                     });
                 }
             }
             groups.retain(|g| !g["hooks"].as_array().is_some_and(Vec::is_empty));
             if !remove {
-                groups.push(json!({"hooks": [{"type": "command", "timeout": 10, "command": format!("{} hook claude {arg}", shell_quote(exe))}]}));
+                groups.push(json!({"hooks": [{"type": "command", "timeout": 10, "command": hook_cmd(mcp,tool,arg)}]}));
             }
             if groups.is_empty() { hooks.remove(event); }
         }
@@ -586,8 +634,20 @@ pub fn install(target: &str, remove: bool, no_service: bool, remote: Option<&str
         println!("{msg}");
         return Ok(if ok { 0 } else { 1 });
     }
+    if target == "detected" {
+        let mut status = 0;
+        // A harness counts as installed if its binary is on PATH or its own config exists
+        // (~/.hermes alone is not enough: other tools create ~/.hermes/cache).
+        let on_path = |name: &str| env::var_os("PATH").is_some_and(|paths| env::split_paths(&paths).any(|d| d.join(format!("{name}{}", env::consts::EXE_SUFFIX)).is_file()));
+        for (name, marker) in [("claude", ".claude"), ("hermes", ".hermes/config.yaml"), ("codex", ".codex"), ("opencode", ".config/opencode")] {
+            if home.join(marker).exists() || (name == "claude" && home.join(".claude.json").is_file()) || on_path(name) {
+                status |= install_one(&home, &mcp, name, remove)?;
+            }
+        }
+        return Ok(status);
+    }
     if target != "all" { return install_one(&home, &mcp, target, remove); }
-    for target in ["claude", "codex", "hermes", "opencode"] { install_one(&home, &mcp, target, remove)?; }
+    for target in ["claude", "codex", "hermes", "opencode"] { if install_one(&home, &mcp, target, remove)? != 0 { return Ok(1); } }
     if !remove && !mcp.remote { print_skills(&home)?; }
     if !no_service && !mcp.remote {
         let (_, msg) = install_service(&home, exe, remove)?;
@@ -601,13 +661,8 @@ pub(crate) fn install_one(home: &Path, mcp: &Mcp, target: &str, remove: bool) ->
     let exe = mcp.exe.as_str();
     if target == "claude" {
         let p = home.join(".claude/settings.json");
-        // Local hooks read/write the local store; a central (--remote) install removes them.
-        let hooks_off = remove || mcp.remote;
-        if let Err(e) = install_claude(&p, exe, hooks_off) {
-            println!("error: {e}");
-            return Ok(1);
-        }
-        println!("{} {}", if remove { "removed from" } else if mcp.remote { "local hooks removed from" } else { "hooks added to" }, p.display());
+        install_json_hooks(&p, mcp, target, remove)?;
+        println!("hooks {} {}", if remove { "removed from" } else { "added to" }, p.display());
         if !remove {
             let cj = home.join(".claude.json");
             mcp_json(&cj, "mcpServers", json!({"type": "stdio", "command": exe, "args": mcp.json_args(), "env": {}}), false, false)?;
@@ -616,7 +671,7 @@ pub(crate) fn install_one(home: &Path, mcp: &Mcp, target: &str, remove: bool) ->
         }
         let md = home.join(".claude/CLAUDE.md");
         println!("{}: {}", md.display(), if install_snippet(&md, remove, mcp.remote)? { "updated" } else { "already up to date" });
-        if mcp.remote || remove { print_skill_for(home, ".claude", remove)?; }
+        print_skill_for(home, ".claude", remove)?;
         return Ok(0);
     }
     let dir = home.join(match target {
@@ -624,19 +679,27 @@ pub(crate) fn install_one(home: &Path, mcp: &Mcp, target: &str, remove: bool) ->
     });
     let p = dir.join("AGENTS.md");
     println!("{}: {}", p.display(), if install_snippet(&p, remove, mcp.remote)? { "updated" } else { "already up to date" });
+    match target {
+        "codex" => {
+            let p = dir.join("hooks.json");
+            install_json_hooks(&p, mcp, target, remove)?;
+            println!("hooks {} {}", if remove { "removed from" } else { "added to" }, p.display());
+        }
+        "opencode" => plugin(&dir.join("plugins/recall-hooks.js"), mcp, remove)?,
+        _ => {}
+    }
     let p = match target {
         "codex" => {
             let p = dir.join("config.toml");
             if (mcp.remote || mcp.force) && !remove { codex_mcp(&p, mcp, true)?; }
             codex_mcp(&p, mcp, remove)?; p
         }
-        "hermes" => { let p = dir.join("config.yaml"); hermes_mcp(&p, mcp, remove)?; p }
+        "hermes" => { let p = dir.join("config.yaml"); hermes_mcp(&p, mcp, remove)?; hermes_hooks(&p, mcp, remove)?; p }
         "opencode" => { let p = dir.join("opencode.json"); mcp_json(&p, "mcp", json!({"type": "local", "command": mcp.command_line(), "enabled": true}), remove, !(mcp.remote || mcp.force))?; p }
         _ => unreachable!(),
     };
     println!("mcp server {} {}", if remove { "removed from" } else { "registered in" }, p.display());
-    if target == "hermes" && !remove && !mcp.remote { print_skills(home)?; }
-    else if mcp.remote || remove {
+    {
         let sub = match target { "codex" => ".codex", "hermes" => ".hermes", _ => ".config/opencode" };
         print_skill_for(home, sub, remove)?;
     }

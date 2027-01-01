@@ -99,7 +99,9 @@ pub fn tools() -> Value {
              "text": {"type": "string"},
              "project": {"type": "string", "default": ""},
              "title": {"type": "string"},
-             "kind": {"type": "string", "default": "note"}}, "required": ["text"]}},
+             "kind": {"type": "string", "default": "note"},
+             "session": {"type": "string", "description": "Optional chat session id; groups notes under Sessions in the dashboard."},
+             "tool": {"type": "string", "description": "Optional harness name (claude, codex, hermes, opencode)."}}, "required": ["text"]}},
         {"name": "recall_index", "description": "Index a folder of .md/.txt notes (incremental, vault).",
          "inputSchema": {"type": "object", "properties": {"path": {"type": "string"}}, "required": ["path"]}},
         {"name": "recall_stats", "description": "Usage stats: memory count, token savings, search performance.",
@@ -205,6 +207,9 @@ impl McpServer {
                 text(pretty(&Value::Array(slim)), false)
             }
             "recall_save" => {
+                // Ids from a client are untrusted: keep them short and free of separators.
+                let clean = |k: &str| -> String { str_or(args, k, "").chars().filter(|c| c.is_ascii_alphanumeric() || "-_.".contains(*c)).take(64).collect() };
+                let (session, tool) = (clean("session"), clean("tool"));
                 let o = AddOpts {
                     kind: Some(str_or(args, "kind", "note")),
                     project: match args.get("project") {
@@ -212,8 +217,8 @@ impl McpServer {
                         _ => Some(str_or(args, "project", "")),
                     },
                     title: args.get("title").and_then(Value::as_str).map(String::from),
-                    tool: Some("mcp".into()),
-                    source: Some("mcp".into()),
+                    tool: Some(if tool.is_empty() { "mcp".into() } else { tool.clone() }),
+                    source: Some(if session.is_empty() { "mcp".into() } else { format!("session:{}:{session}", if tool.is_empty() { "mcp" } else { &tool }) }),
                     ..Default::default()
                 };
                 let (id, state) = s.add_commit(&str_or(args, "text", ""), o)?;

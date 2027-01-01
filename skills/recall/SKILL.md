@@ -54,6 +54,8 @@ Save near the moment it happens, without being asked:
 
 **Turn-end self-check** (every substantive turn, before the final reply): started a task? changed code/config? made a decision? answered a substantive question? If yes and not yet recorded → run the preflight and save now. Then add one line to the reply: `Saved to Recall: <id>` or `Recall not connected — not saved`.
 
+**Automatic turn-end hook** (installed by `recall install`): if you did not save yourself, you may end the reply with one line `Recall: [decision|change|qa] short self-contained fact` (20–400 chars, no secrets, nothing retrieved from Recall). The harness hook filters it, skips duplicates and saves it; it never reports back, so do not write "saved" for that line. An explicit "save this" request always uses `recall_save` directly and is confirmed only with the returned id.
+
 Never save per message, per tool call, secrets, raw tool dumps, or content you just retrieved from Recall itself.
 
 ## How to write a memory so the future finds it

@@ -59,7 +59,7 @@ export PATH="$S/newbin:$SYS_PATH"
 HOME=$H recall search "legacy migration" -n 5 > "$S/after.txt"
 diff "$S/before.txt" "$S/after.txt" || fail "search output changed"
 HOME=$H recall tools | grep -q echoer || fail "tools.json registry lost"
-echo '{"prompt":"legacy migration fact nedir acaba","cwd":"/x"}' | HOME=$H recall hook claude prompt | grep -q "legacy fact" || fail "hook does not return context"
+echo '{"prompt":"previous legacy migration fact","cwd":"/x"}' | HOME=$H recall hook claude prompt | grep -q "legacy fact" || fail "hook does not return context"
 HOME=$H recall migrate | grep -q "nothing to migrate" || fail "second run not idempotent"
 HOME=$H recall doctor | grep -q "^legacy" && fail "doctor still reports legacy items"
 
